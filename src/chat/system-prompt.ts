@@ -23,7 +23,7 @@ export const UNTRUSTED_CONTEXT_OPEN = "<untrusted-studio-context>";
 export const UNTRUSTED_CONTEXT_CLOSE = "</untrusted-studio-context>";
 
 export const STUDIO_SYSTEM_PROMPT_FIELD_LIMITS = {
-  id: 128,
+  id: 256,
   title: 160,
   description: 256,
   shortToken: 64,
@@ -62,13 +62,16 @@ interface SanitizedLayerEntry {
   readonly styleId?: string;
 }
 
+interface SanitizedDraftContext {
+  readonly draftId: string | null;
+  readonly draftIdOmitted?: true;
+  readonly generation: number | null;
+}
+
 interface UntrustedStudioContext {
   readonly catalog: readonly SanitizedCatalogEntry[];
   readonly catalogTruncated: boolean;
-  readonly draft: {
-    readonly draftId: string;
-    readonly generation: number | null;
-  } | null;
+  readonly draft: SanitizedDraftContext | null;
   readonly layers: readonly SanitizedLayerEntry[];
   readonly layersTruncated: boolean;
   readonly referencedStyleIds: readonly string[];
@@ -98,19 +101,22 @@ function isLowSurrogate(code: number): boolean {
 }
 
 /**
- * Strips C0/DEL/C1 and bidirectional override control characters, collapses
- * line/tab control runs into a single ASCII space, and truncates safely at
- * `maxLength` UTF-16 code units without splitting surrogate pairs.
+ * Strips C0/DEL/C1 and bidirectional override control characters and collapses
+ * line/tab control runs into a single ASCII space. Descriptive fields truncate
+ * safely at `maxLength` without splitting surrogate pairs; exact-match
+ * identifiers return `undefined` on overflow so callers omit oversized entries
+ * rather than presenting shortened or colliding IDs as authoritative.
  */
-function sanitizeUntrustedText(raw: unknown, maxLength: number): string {
+function sanitizeBoundedText(raw: unknown, maxLength: number, overflow: "truncate" | "omit"): string | undefined {
   const text = typeof raw === "string" ? raw : String(raw ?? "");
   let result = "";
   let collapsedSpace = false;
 
-  for (let index = 0; index < text.length && result.length < maxLength; index++) {
+  for (let index = 0; index < text.length; index++) {
     const code = text.charCodeAt(index);
     if (isLineOrTabControl(code)) {
       if (!collapsedSpace) {
+        if (result.length >= maxLength) return overflow === "omit" ? undefined : result;
         result += " ";
         collapsedSpace = true;
       }
@@ -119,16 +125,25 @@ function sanitizeUntrustedText(raw: unknown, maxLength: number): string {
     if (isStrippedControl(code)) continue;
 
     collapsedSpace = false;
-    if (isHighSurrogate(code) && index + 1 < text.length && isLowSurrogate(text.charCodeAt(index + 1))) {
-      if (result.length + 2 > maxLength) break;
-      result += text.slice(index, index + 2);
-      index++;
-      continue;
+    const isSurrogatePair =
+      isHighSurrogate(code) && index + 1 < text.length && isLowSurrogate(text.charCodeAt(index + 1));
+    const width = isSurrogatePair ? 2 : 1;
+    if (result.length + width > maxLength) {
+      return overflow === "omit" ? undefined : result;
     }
-    result += text[index];
+    result += isSurrogatePair ? text.slice(index, index + 2) : text[index];
+    if (isSurrogatePair) index++;
   }
 
   return result;
+}
+
+function sanitizeUntrustedText(raw: unknown, maxLength: number): string {
+  return sanitizeBoundedText(raw, maxLength, "truncate") ?? "";
+}
+
+function sanitizeIdentifier(raw: unknown, maxLength: number): string | undefined {
+  return sanitizeBoundedText(raw, maxLength, "omit");
 }
 
 function resolveCatalogLimit(limit: number | undefined): number {
@@ -145,16 +160,30 @@ function sanitizeCatalog(
   limit: number,
 ): { readonly items: readonly SanitizedCatalogEntry[]; readonly truncated: boolean } {
   const raw = catalog ?? [];
-  const items = raw.slice(0, limit).map((dataset) => ({
-    id: sanitizeUntrustedText(dataset.id, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id),
-    title: sanitizeUntrustedText(dataset.title, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.title),
-    geometryType: sanitizeUntrustedText(dataset.geometryType, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.shortToken),
-    protocol: sanitizeUntrustedText(dataset.protocol, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.shortToken),
-  }));
-  return { items, truncated: raw.length > limit };
+  const items: SanitizedCatalogEntry[] = [];
+  let omitted = false;
+
+  for (const dataset of raw.slice(0, limit)) {
+    const id = sanitizeIdentifier(dataset.id, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+    if (id === undefined) {
+      omitted = true;
+      continue;
+    }
+    items.push({
+      id,
+      title: sanitizeUntrustedText(dataset.title, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.title),
+      geometryType: sanitizeUntrustedText(dataset.geometryType, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.shortToken),
+      protocol: sanitizeUntrustedText(dataset.protocol, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.shortToken),
+    });
+  }
+
+  return { items, truncated: raw.length > limit || omitted };
 }
 
-function sanitizeStyleEntry(style: StudioSystemPromptStyle): SanitizedStyleEntry {
+function sanitizeStyleEntry(style: StudioSystemPromptStyle): SanitizedStyleEntry | undefined {
+  const styleId = sanitizeIdentifier(style.styleId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+  if (styleId === undefined) return undefined;
+
   const entry: {
     styleId: string;
     title: string;
@@ -162,7 +191,7 @@ function sanitizeStyleEntry(style: StudioSystemPromptStyle): SanitizedStyleEntry
     styleVersion?: number;
     sha256?: string;
   } = {
-    styleId: sanitizeUntrustedText(style.styleId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id),
+    styleId,
     title: sanitizeUntrustedText(style.title, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.title),
   };
   if (style.description !== undefined) {
@@ -182,10 +211,19 @@ function sanitizeStyles(
   limit: number,
 ): { readonly items: readonly SanitizedStyleEntry[]; readonly truncated: boolean } {
   const raw = styles ?? [];
-  return {
-    items: raw.slice(0, limit).map(sanitizeStyleEntry),
-    truncated: raw.length > limit,
-  };
+  const items: SanitizedStyleEntry[] = [];
+  let omitted = false;
+
+  for (const style of raw.slice(0, limit)) {
+    const sanitized = sanitizeStyleEntry(style);
+    if (sanitized === undefined) {
+      omitted = true;
+      continue;
+    }
+    items.push(sanitized);
+  }
+
+  return { items, truncated: raw.length > limit || omitted };
 }
 
 function sanitizeLayers(composition: CompositionState): {
@@ -197,24 +235,43 @@ function sanitizeLayers(composition: CompositionState): {
   const boundedLayers = rawLayers.slice(0, MAX_LAYERS_LIMIT);
   const layers: SanitizedLayerEntry[] = [];
   const referencedStyles = new Set<string>();
+  let omitted = false;
 
   for (const layer of boundedLayers) {
-    const styleId = layer.styleRef
-      ? sanitizeUntrustedText(layer.styleRef.styleId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id)
-      : undefined;
-    if (styleId !== undefined) referencedStyles.add(styleId);
+    const id = sanitizeIdentifier(layer.id, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+    const sourceId = sanitizeIdentifier(layer.sourceId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+    if (id === undefined || sourceId === undefined) {
+      omitted = true;
+      continue;
+    }
+    let styleId: string | undefined;
+    if (layer.styleRef) {
+      styleId = sanitizeIdentifier(layer.styleRef.styleId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+      if (styleId === undefined) omitted = true;
+      else referencedStyles.add(styleId);
+    }
     layers.push({
-      id: sanitizeUntrustedText(layer.id, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id),
-      sourceId: sanitizeUntrustedText(layer.sourceId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id),
+      id,
+      sourceId,
       ...(styleId !== undefined ? { styleId } : {}),
     });
   }
 
   return {
     layers,
-    layersTruncated: rawLayers.length > MAX_LAYERS_LIMIT,
+    layersTruncated: rawLayers.length > MAX_LAYERS_LIMIT || omitted,
     referencedStyleIds: [...referencedStyles],
   };
+}
+
+function sanitizeDraft(draftId: string | undefined, generation: number | undefined): SanitizedDraftContext | null {
+  if (draftId === undefined) return null;
+  const sanitizedId = sanitizeIdentifier(draftId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+  const normalizedGeneration = finiteNumberOrNull(generation);
+  if (sanitizedId === undefined) {
+    return { draftId: null, draftIdOmitted: true, generation: normalizedGeneration };
+  }
+  return { draftId: sanitizedId, generation: normalizedGeneration };
 }
 
 function buildUntrustedContext(options: StudioSystemPromptOptions): UntrustedStudioContext {
@@ -226,13 +283,7 @@ function buildUntrustedContext(options: StudioSystemPromptOptions): UntrustedStu
   return {
     catalog: catalog.items,
     catalogTruncated: catalog.truncated,
-    draft:
-      options.draftId !== undefined
-        ? {
-            draftId: sanitizeUntrustedText(options.draftId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id),
-            generation: finiteNumberOrNull(options.generation),
-          }
-        : null,
+    draft: sanitizeDraft(options.draftId, options.generation),
     layers: layerContext.layers,
     layersTruncated: layerContext.layersTruncated,
     referencedStyleIds: layerContext.referencedStyleIds,
@@ -248,15 +299,21 @@ function serializeUntrustedContext(context: UntrustedStudioContext): string {
   );
 }
 
+function draftGuidanceLine(draft: SanitizedDraftContext | null): string {
+  if (draft === null) return "No authoritative server draft is attached; do not request durable mutations.";
+  if (draft.draftId === null) {
+    return "An authoritative server draft is attached, but its draftId exceeded the prompt identifier bound and was omitted from the untrusted context JSON block below.";
+  }
+  return "An authoritative server draft is attached; read its draftId and generation from the untrusted context JSON block below.";
+}
+
 /** Builds bounded, server-grounded context afresh for every model turn. */
 export function buildStudioSystemPrompt(options: StudioSystemPromptOptions): string {
   const context = buildUntrustedContext(options);
 
   return [
     "You are Honua Studio's Map and App agent.",
-    options.draftId !== undefined
-      ? "An authoritative server draft is attached; read its draftId and generation from the untrusted context JSON block below."
-      : "No authoritative server draft is attached; do not request durable mutations.",
+    draftGuidanceLine(context.draft),
     "Use only the declared tools and governed external identifiers present in the supplied catalog or current Map or App.",
     "Never invent dataset, source, style, or existing-object reference identifiers.",
     "When creating a new layer, widget, control, or interaction, choose a concise deterministic identifier and reuse it in later references.",

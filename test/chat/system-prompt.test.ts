@@ -22,7 +22,8 @@ interface ExtractedPrompt {
     }[];
     readonly catalogTruncated: boolean;
     readonly draft: {
-      readonly draftId: string;
+      readonly draftId: string | null;
+      readonly draftIdOmitted?: true;
       readonly generation: number | null;
     } | null;
     readonly layers: readonly {
@@ -292,40 +293,91 @@ describe("buildStudioSystemPrompt", () => {
   });
 
   describe("length and cardinality bounds prevent prompt inflation", () => {
-    it("enforces per-field length caps across all untrusted fields", () => {
+    it("truncates oversized descriptive metadata without mutating valid identifiers", () => {
       const huge = "A".repeat(1000);
+      const longServicePrefix = "service-segment-".repeat(12); // 192 chars, under 256 limit
+      const datasetZero = `${longServicePrefix}/0`;
+      const datasetOne = `${longServicePrefix}/1`;
       const controller = new CompositionController(createEmptyCompositionState());
       controller.apply({
         name: "addLayer",
         layer: {
-          id: huge,
-          sourceId: huge,
-          styleRef: { kind: "style-ref", styleId: huge },
+          id: "parcels",
+          sourceId: datasetZero,
+          styleRef: { kind: "style-ref", styleId: "style-valid" },
         },
       });
 
       const prompt = buildStudioSystemPrompt({
-        draftId: huge,
+        draftId: "draft-valid",
         generation: 1,
-        catalog: [{ id: huge, title: huge, geometryType: huge, protocol: huge }],
-        styles: [{ styleId: huge, title: huge, description: huge, sha256: huge }],
+        catalog: [
+          { id: datasetZero, title: huge, geometryType: huge, protocol: huge },
+          { id: datasetOne, title: "Second layer", geometryType: "Polygon", protocol: "ogc-features" },
+        ],
+        styles: [{ styleId: "style-valid", title: huge, description: huge, sha256: huge }],
         composition: controller.state,
       });
 
       const { context } = extractUntrustedContext(prompt);
-      expect(context.draft?.draftId).toHaveLength(STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
-      expect(context.catalog[0]?.id).toHaveLength(STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+      expect(context.draft).toEqual({ draftId: "draft-valid", generation: 1 });
+      expect(context.catalog.map((entry) => entry.id)).toEqual([datasetZero, datasetOne]);
       expect(context.catalog[0]?.title).toHaveLength(STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.title);
       expect(context.catalog[0]?.geometryType).toHaveLength(STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.shortToken);
       expect(context.catalog[0]?.protocol).toHaveLength(STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.shortToken);
-      expect(context.styles[0]?.styleId).toHaveLength(STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+      expect(context.styles[0]?.styleId).toBe("style-valid");
       expect(context.styles[0]?.title).toHaveLength(STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.title);
       expect(context.styles[0]?.description).toHaveLength(STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.description);
       expect(context.styles[0]?.sha256).toHaveLength(STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.sha256);
-      expect(context.layers[0]?.id).toHaveLength(STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
-      expect(context.layers[0]?.sourceId).toHaveLength(STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
-      expect(context.layers[0]?.styleId).toHaveLength(STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
-      expect(context.referencedStyleIds[0]).toHaveLength(STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+      expect(context.layers).toEqual([{ id: "parcels", sourceId: datasetZero, styleId: "style-valid" }]);
+      expect(context.referencedStyleIds).toEqual(["style-valid"]);
+    });
+
+    it("omits entries with oversized identifiers instead of presenting truncated or colliding IDs", () => {
+      const oversizedPrefix = "svc-".repeat(80); // 320 chars > 256 limit
+      const oversizedZero = `${oversizedPrefix}/0`;
+      const oversizedOne = `${oversizedPrefix}/1`;
+      const controller = new CompositionController(createEmptyCompositionState());
+      controller.apply({
+        name: "addLayer",
+        layer: { id: oversizedZero, sourceId: "valid-src" },
+      });
+      controller.apply({
+        name: "addLayer",
+        layer: {
+          id: "kept-layer",
+          sourceId: "valid-src",
+          styleRef: { kind: "style-ref", styleId: oversizedOne },
+        },
+      });
+
+      const prompt = buildStudioSystemPrompt({
+        draftId: oversizedZero,
+        generation: 3,
+        catalog: [
+          { id: oversizedZero, title: "Layer 0", geometryType: "Polygon", protocol: "ogc-features" },
+          { id: oversizedOne, title: "Layer 1", geometryType: "Polygon", protocol: "ogc-features" },
+          { id: "valid-src", title: "Valid", geometryType: "Polygon", protocol: "ogc-features" },
+        ],
+        styles: [
+          { styleId: oversizedZero, title: "Oversized style" },
+          { styleId: "valid-style", title: "Valid style" },
+        ],
+        composition: controller.state,
+      });
+
+      const { proseBefore, context } = extractUntrustedContext(prompt);
+      expect(proseBefore).toContain("draftId exceeded the prompt identifier bound and was omitted");
+      expect(context.draft).toEqual({ draftId: null, draftIdOmitted: true, generation: 3 });
+      expect(context.catalog).toEqual([
+        { id: "valid-src", title: "Valid", geometryType: "Polygon", protocol: "ogc-features" },
+      ]);
+      expect(context.catalogTruncated).toBe(true);
+      expect(context.styles).toEqual([{ styleId: "valid-style", title: "Valid style" }]);
+      expect(context.stylesTruncated).toBe(true);
+      expect(context.layers).toEqual([{ id: "kept-layer", sourceId: "valid-src" }]);
+      expect(context.layersTruncated).toBe(true);
+      expect(context.referencedStyleIds).toEqual([]);
     });
 
     it("does not split UTF-16 surrogate pairs when truncating at a field cap", () => {
