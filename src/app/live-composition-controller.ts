@@ -17,6 +17,7 @@ import type { CompositionController } from "../composition/controller.js";
 import type { EditorAgentSessionAdapter } from "../editor-agent.js";
 import type { HonuaStudioChatElement, StudioAgentCertificationOptions } from "../elements/studio-chat-element.js";
 import type { HonuaStudioEditingModeChangeDetail } from "../elements/types.js";
+import { readStudioApprovalPending } from "../lifecycle/approval-pending.js";
 import { isStudioLifecycleApprovalPending } from "../lifecycle/lifecycle-errors.js";
 import { createStudioAiMapKit } from "../map/agent-map-kit.js";
 import { McpClient } from "../mcp/client.js";
@@ -24,6 +25,7 @@ import { StudioAuthoringMcpClient } from "../mcp/composition-authoring-contract.
 import { ToolCallOrchestrator } from "../mcp/orchestrator.js";
 import type { StudioMcpDraft, StudioPackageFamilyWire } from "../mcp/studio-tools.js";
 import { runtimeMcpBaseUrl, runtimeServerBaseUrl } from "../runtime-config.js";
+import { isRecord } from "../shared/is-record.js";
 import type { AuthoritativeStyleDefinition } from "../styles/authoritative-style-provider.js";
 import { sourceStyleProvider } from "./runtime-clients.js";
 import type { ShellChrome } from "./shell-chrome.js";
@@ -373,8 +375,32 @@ export class LiveCompositionController {
     const orchestrator = this.options.host.toolCallOrchestrator;
     if (!this.#agentSetup.isCurrent(setup.generation) || setup.session.current !== setup.chat.agentSession) return;
     if (!orchestrator.isLive) return;
-    if (result.draft) orchestrator.acceptServerDraft(result.draft as StudioMcpDraft);
+    if (result.draft !== undefined) {
+      orchestrator.acceptServerDraft(result.draft as StudioMcpDraft, result.toolName);
+    } else if (result.ok && result.toolName !== "honua_studio_propose_publication") {
+      this.#retainPendingDraftOperation(orchestrator, result);
+    }
     if (result.ok && result.toolName === "honua_studio_propose_publication") this.#showPublicationNote(setup, result);
+  }
+
+  #retainPendingDraftOperation(
+    orchestrator: ToolCallOrchestrator,
+    result: { readonly toolName: string; readonly content: string },
+  ): void {
+    try {
+      const payload = JSON.parse(result.content);
+      if (
+        !isRecord(payload) ||
+        payload.status !== "ok" ||
+        !isRecord(payload.result) ||
+        !("operation" in payload.result)
+      )
+        return;
+      const pending = readStudioApprovalPending(payload.result.operation);
+      if (pending) orchestrator.retainPendingApproval(pending, result.toolName);
+    } catch {
+      // Malformed non-JSON tool payloads must not interrupt the agent turn.
+    }
   }
 
   #showPublicationNote(setup: AgentSetup, result: { readonly content: string }): void {

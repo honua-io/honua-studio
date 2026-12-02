@@ -36,6 +36,7 @@ export {
   STUDIO_MCP_TOOL_NAMES,
   StudioMcpToolClient,
   parseStudioDraftResult,
+  parseStudioDraftValue,
 } from "./studio-tools.js";
 export type {
   AddStudioLayerInput,

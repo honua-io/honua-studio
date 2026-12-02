@@ -80,7 +80,7 @@ import type { McpClient } from "./client.js";
 import { MAP_COMPOSITION_ENVELOPE, toCompositionDraftBody } from "./composition-envelope.js";
 import { isMcpGenerationConflict } from "./errors.js";
 import type { StudioMcpDraft, StudioMcpToolName, StudioPackageFamilyWire } from "./studio-tools.js";
-import { StudioMcpToolClient, callStudioDraftTool } from "./studio-tools.js";
+import { StudioMcpToolClient, callStudioDraftTool, parseStudioDraftValue } from "./studio-tools.js";
 import {
   type ToolBridgeErrorCode,
   applyStudioDraft,
@@ -210,7 +210,9 @@ export class ToolCallOrchestrator {
       if (this.#pendingApproval && draft.draftId === this.#draftId && draft.generation <= (this.#generation ?? -1)) {
         throw new Error("The held map edit has not completed; approve it in the Inbox, then reload the draft.");
       }
-      this.acceptServerDraft(draft);
+      if (!this.acceptServerDraft(draft, "honua_studio_get_draft")) {
+        throw new Error("The server returned an incomplete map draft.");
+      }
       this.#pendingApproval = undefined;
     };
     const run = this.#serverQueue.then(execute);
@@ -297,12 +299,31 @@ export class ToolCallOrchestrator {
     return run;
   }
 
-  /** Refreshes local composition from a draft returned by StudioAgentSession. */
-  public acceptServerDraft(draft: StudioMcpDraft): void {
+  /** Retains an operation approval hold surfaced outside direct orchestrator tool calls (e.g. StudioAgentSession). */
+  public retainPendingApproval(pending: StudioApprovalPending, toolName = "honua_studio_draft"): void {
     if (!this.#live) return;
-    this.#draftId = draft.draftId;
-    this.#generation = draft.generation;
-    this.#controller.replaceState(applyStudioDraft(draft, this.#controller.state));
+    this.#pendingApproval = pending;
+    this.#reject(toolName, "approval-pending", new StudioLifecycleApprovalPendingError(pending).message);
+  }
+
+  /** Refreshes local composition from a completed draft returned by StudioAgentSession; never applies pending or incomplete receipts. */
+  public acceptServerDraft(draft: StudioMcpDraft, toolName = "honua_studio_draft"): boolean {
+    if (!this.#live) return false;
+    let validated: StudioMcpDraft;
+    try {
+      validated = parseStudioDraftValue(draft);
+    } catch (error) {
+      if (isStudioLifecycleApprovalPending(error)) {
+        this.retainPendingApproval(error.pending, toolName);
+      } else {
+        this.#reject(toolName, "server-error", errorMessage(error));
+      }
+      return false;
+    }
+    this.#draftId = validated.draftId;
+    this.#generation = validated.generation;
+    this.#controller.replaceState(applyStudioDraft(validated, this.#controller.state));
+    return true;
   }
 
   /** Attaches (or replaces) the live session. Passing `draftId`/`generation` skips lazy draft creation. */
