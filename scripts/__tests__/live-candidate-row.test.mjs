@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, readSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { test } from "node:test";
@@ -57,7 +57,7 @@ test("a redirected mismatch keeps the failing exit status", () => {
   const directory = mkdtempSync(resolve(tmpdir(), "candidate-row-"));
   const output = resolve(directory, "row.json");
   try {
-    const stdout = openSync(output, "w");
+    const stdout = openSync(output, "w+");
     try {
       const child = spawnSync(process.execPath, [scriptPath, otherSha], {
         encoding: "utf8",
@@ -65,7 +65,9 @@ test("a redirected mismatch keeps the failing exit status", () => {
         env: { PATH: process.env.PATH, HONUA_CANDIDATE_JOURNEYS: "on" },
       });
       assert.equal(child.status, 1, child.stderr);
-      assert.equal(JSON.parse(readFileSync(output, "utf8")).status, "lock-mismatch");
+      const buffer = Buffer.alloc(fstatSync(stdout).size);
+      readSync(stdout, buffer, 0, buffer.length, 0);
+      assert.equal(JSON.parse(buffer.toString("utf8")).status, "lock-mismatch");
     } finally {
       closeSync(stdout);
     }
