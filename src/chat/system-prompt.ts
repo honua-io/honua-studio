@@ -101,22 +101,19 @@ function isLowSurrogate(code: number): boolean {
 }
 
 /**
- * Strips C0/DEL/C1 and bidirectional override control characters and collapses
- * line/tab control runs into a single ASCII space. Descriptive fields truncate
- * safely at `maxLength` without splitting surrogate pairs; exact-match
- * identifiers return `undefined` on overflow so callers omit oversized entries
- * rather than presenting shortened or colliding IDs as authoritative.
+ * Strips C0/DEL/C1 and bidirectional override control characters from
+ * descriptive metadata, collapses line/tab control runs into a single ASCII
+ * space, and truncates safely at `maxLength` without splitting surrogate pairs.
  */
-function sanitizeBoundedText(raw: unknown, maxLength: number, overflow: "truncate" | "omit"): string | undefined {
+function sanitizeUntrustedText(raw: unknown, maxLength: number): string {
   const text = typeof raw === "string" ? raw : String(raw ?? "");
   let result = "";
   let collapsedSpace = false;
 
-  for (let index = 0; index < text.length; index++) {
+  for (let index = 0; index < text.length && result.length < maxLength; index++) {
     const code = text.charCodeAt(index);
     if (isLineOrTabControl(code)) {
       if (!collapsedSpace) {
-        if (result.length >= maxLength) return overflow === "omit" ? undefined : result;
         result += " ";
         collapsedSpace = true;
       }
@@ -128,9 +125,7 @@ function sanitizeBoundedText(raw: unknown, maxLength: number, overflow: "truncat
     const isSurrogatePair =
       isHighSurrogate(code) && index + 1 < text.length && isLowSurrogate(text.charCodeAt(index + 1));
     const width = isSurrogatePair ? 2 : 1;
-    if (result.length + width > maxLength) {
-      return overflow === "omit" ? undefined : result;
-    }
+    if (result.length + width > maxLength) break;
     result += isSurrogatePair ? text.slice(index, index + 2) : text[index];
     if (isSurrogatePair) index++;
   }
@@ -138,12 +133,19 @@ function sanitizeBoundedText(raw: unknown, maxLength: number, overflow: "truncat
   return result;
 }
 
-function sanitizeUntrustedText(raw: unknown, maxLength: number): string {
-  return sanitizeBoundedText(raw, maxLength, "truncate") ?? "";
-}
-
-function sanitizeIdentifier(raw: unknown, maxLength: number): string | undefined {
-  return sanitizeBoundedText(raw, maxLength, "omit");
+/**
+ * Admits an exact-match identifier verbatim only when it fits within
+ * `maxLength` UTF-16 code units and contains no control or bidirectional
+ * override characters. Returns `undefined` otherwise so callers omit the entry
+ * rather than presenting a mutated or colliding identifier as authoritative.
+ */
+function validateIdentifier(raw: unknown, maxLength: number): string | undefined {
+  if (typeof raw !== "string" || raw.length > maxLength) return undefined;
+  for (let index = 0; index < raw.length; index++) {
+    const code = raw.charCodeAt(index);
+    if (isLineOrTabControl(code) || isStrippedControl(code)) return undefined;
+  }
+  return raw;
 }
 
 function resolveCatalogLimit(limit: number | undefined): number {
@@ -164,7 +166,7 @@ function sanitizeCatalog(
   let omitted = false;
 
   for (const dataset of raw.slice(0, limit)) {
-    const id = sanitizeIdentifier(dataset.id, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+    const id = validateIdentifier(dataset.id, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
     if (id === undefined) {
       omitted = true;
       continue;
@@ -181,7 +183,7 @@ function sanitizeCatalog(
 }
 
 function sanitizeStyleEntry(style: StudioSystemPromptStyle): SanitizedStyleEntry | undefined {
-  const styleId = sanitizeIdentifier(style.styleId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+  const styleId = validateIdentifier(style.styleId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
   if (styleId === undefined) return undefined;
 
   const entry: {
@@ -238,15 +240,15 @@ function sanitizeLayers(composition: CompositionState): {
   let omitted = false;
 
   for (const layer of boundedLayers) {
-    const id = sanitizeIdentifier(layer.id, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
-    const sourceId = sanitizeIdentifier(layer.sourceId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+    const id = validateIdentifier(layer.id, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+    const sourceId = validateIdentifier(layer.sourceId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
     if (id === undefined || sourceId === undefined) {
       omitted = true;
       continue;
     }
     let styleId: string | undefined;
     if (layer.styleRef) {
-      styleId = sanitizeIdentifier(layer.styleRef.styleId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+      styleId = validateIdentifier(layer.styleRef.styleId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
       if (styleId === undefined) omitted = true;
       else referencedStyles.add(styleId);
     }
@@ -266,12 +268,12 @@ function sanitizeLayers(composition: CompositionState): {
 
 function sanitizeDraft(draftId: string | undefined, generation: number | undefined): SanitizedDraftContext | null {
   if (draftId === undefined) return null;
-  const sanitizedId = sanitizeIdentifier(draftId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+  const validId = validateIdentifier(draftId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
   const normalizedGeneration = finiteNumberOrNull(generation);
-  if (sanitizedId === undefined) {
+  if (validId === undefined) {
     return { draftId: null, draftIdOmitted: true, generation: normalizedGeneration };
   }
-  return { draftId: sanitizedId, generation: normalizedGeneration };
+  return { draftId: validId, generation: normalizedGeneration };
 }
 
 function buildUntrustedContext(options: StudioSystemPromptOptions): UntrustedStudioContext {
@@ -302,7 +304,7 @@ function serializeUntrustedContext(context: UntrustedStudioContext): string {
 function draftGuidanceLine(draft: SanitizedDraftContext | null): string {
   if (draft === null) return "No authoritative server draft is attached; do not request durable mutations.";
   if (draft.draftId === null) {
-    return "An authoritative server draft is attached, but its draftId exceeded the prompt identifier bound and was omitted from the untrusted context JSON block below.";
+    return "An authoritative server draft is attached, but its draftId was omitted from the untrusted context JSON block below because it exceeded the identifier bound or contained control characters.";
   }
   return "An authoritative server draft is attached; read its draftId and generation from the untrusted context JSON block below.";
 }
