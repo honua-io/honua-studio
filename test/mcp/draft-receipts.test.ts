@@ -4,7 +4,7 @@ import { CompositionController } from "../../src/composition/controller.js";
 import { createEmptyCompositionState } from "../../src/composition/model.js";
 import { McpClient } from "../../src/mcp/client.js";
 import { ToolCallOrchestrator } from "../../src/mcp/orchestrator.js";
-import { StudioMcpToolClient, parseStudioDraftResult } from "../../src/mcp/studio-tools.js";
+import { type StudioMcpDraft, StudioMcpToolClient, parseStudioDraftResult } from "../../src/mcp/studio-tools.js";
 
 const draft = {
   draftId: "draft-1",
@@ -212,5 +212,61 @@ describe("approval handoff over MCP", () => {
     expect(controller.state).toBe(before);
     expect(orchestrator.pendingApproval).toBeUndefined();
     expect(orchestrator.draftId).toBeUndefined();
+  });
+
+  it("refuses pending approval or incomplete drafts in acceptServerDraft without corrupting state", async () => {
+    const { controller, orchestrator, calls } = await setup();
+    const before = controller.state;
+
+    const pendingPayload = {
+      draftId: "draft-pending",
+      packageKey: "map-1",
+      generation: 1,
+      operation: {
+        operationId: "studio.draft.create",
+        operationInstanceId: "op-agent-1",
+        status: "RequiresApproval",
+        policyDecision: "RequireApproval",
+        proposalId: "proposal-agent-1",
+      },
+      envelope: null,
+    } as unknown as StudioMcpDraft;
+
+    expect(orchestrator.acceptServerDraft(pendingPayload, "honua_studio_create_draft")).toBe(false);
+    expect(orchestrator.draftId).toBeUndefined();
+    expect(orchestrator.generation).toBeUndefined();
+    expect(controller.state).toBe(before);
+    expect(orchestrator.pendingApproval).toMatchObject({
+      status: "awaiting-approval",
+      proposalId: "proposal-agent-1",
+      operationInstanceId: "op-agent-1",
+    });
+    expect(await orchestrator.handleToolCall(intent)).toMatchObject({ ok: false, code: "approval-pending" });
+    expect(calls).toEqual([]);
+
+    orchestrator.discardApprovalHold();
+    for (const invalid of [
+      { draftId: "draft-no-env", packageKey: "map-1", generation: 2 } as unknown as StudioMcpDraft,
+      { ...draft, operation: { status: "Running" } } as unknown as StudioMcpDraft,
+    ]) {
+      expect(orchestrator.acceptServerDraft(invalid, "honua_studio_create_draft")).toBe(false);
+      expect(orchestrator.draftId).toBeUndefined();
+      expect(orchestrator.generation).toBeUndefined();
+      expect(controller.state).toBe(before);
+      expect(orchestrator.pendingApproval).toBeUndefined();
+    }
+
+    const completed: StudioMcpDraft = {
+      ...draft,
+      envelope: {
+        family: "map",
+        schemaVersion: "1",
+        body: { layers: [{ id: "parcels", sourceId: "hi-parcels" }], view: {}, widgets: [] },
+      },
+    };
+    expect(orchestrator.acceptServerDraft(completed, "honua_studio_add_layer")).toBe(true);
+    expect(orchestrator.draftId).toBe("draft-1");
+    expect(orchestrator.generation).toBe(1);
+    expect(controller.state.layers.map((layer) => layer.sourceId)).toEqual(["hi-parcels"]);
   });
 });

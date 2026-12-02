@@ -294,15 +294,13 @@ function structured<T>(result: McpToolsCallResult): T {
 }
 
 /**
- * Parses a raw `tools/call` result from ANY of the draft-returning
- * `honua_studio_*` tools (create/update/add-layer/remove-layer/…) into a
- * {@link StudioMcpDraft}. Exported for `../mcp/orchestrator.ts`'s generic,
- * bridge-driven dispatch path, which calls `McpClient.callTool` directly
- * (by a tool name resolved at runtime) rather than through one of this
- * class's named methods.
+ * Validates an already-decoded draft payload from any draft-returning
+ * `honua_studio_*` tool or `StudioAgentSession` event. Throws
+ * {@link StudioLifecycleApprovalPendingError} for `RequiresApproval` receipts
+ * and rejects non-completed operations or incomplete draft envelopes so no
+ * caller treats a pending receipt as a completed draft.
  */
-export function parseStudioDraftResult(result: McpToolsCallResult): StudioMcpDraft {
-  const value = structured<unknown>(result);
+export function parseStudioDraftValue(value: unknown): StudioMcpDraft {
   if (!isRecord(value)) throw new Error("The server returned no completed map draft.");
   if ("operation" in value) {
     const pending = readStudioApprovalPending(value.operation);
@@ -326,6 +324,18 @@ export function parseStudioDraftResult(result: McpToolsCallResult): StudioMcpDra
   )
     throw new Error("The server returned an incomplete map draft.");
   return value as unknown as StudioMcpDraft;
+}
+
+/**
+ * Parses a raw `tools/call` result from ANY of the draft-returning
+ * `honua_studio_*` tools (create/update/add-layer/remove-layer/…) into a
+ * {@link StudioMcpDraft}. Exported for `../mcp/orchestrator.ts`'s generic,
+ * bridge-driven dispatch path, which calls `McpClient.callTool` directly
+ * (by a tool name resolved at runtime) rather than through one of this
+ * class's named methods.
+ */
+export function parseStudioDraftResult(result: McpToolsCallResult): StudioMcpDraft {
+  return parseStudioDraftValue(structured<unknown>(result));
 }
 
 /**

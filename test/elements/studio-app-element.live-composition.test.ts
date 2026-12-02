@@ -544,6 +544,91 @@ describe("<honua-studio-app> map wiring (honua-studio#23)", () => {
     expect(chat.shareNote).toContain("awaiting separate human approval");
   });
 
+  it("retains pending create-draft approval receipts from the active agent session without applying an empty envelope", async () => {
+    enableDraftFetch();
+    const element = mount();
+    element.sourceCatalog = [];
+    element.enableLiveEditing({ packageKey: "pkg-live-pending-create" });
+    await vi.waitFor(() => expect(attachedAgentOptions).toHaveLength(1));
+    const onEvent = attachedAgentOptions[0]?.onEvent as (event: unknown) => void;
+    const chat = element.querySelector<HonuaStudioChatElement>("honua-studio-chat")!;
+    const beforeState = element.composition.state;
+    const beforeDraftId = element.toolCallOrchestrator.draftId;
+    const beforeGeneration = element.toolCallOrchestrator.generation;
+
+    onEvent({
+      type: "toolResult",
+      result: {
+        ok: true,
+        toolName: "honua_studio_create_draft",
+        content: JSON.stringify({
+          status: "ok",
+          result: {
+            operation: {
+              operationId: "studio.draft.create",
+              operationInstanceId: "op-create-1",
+              status: "RequiresApproval",
+              policyDecision: "RequireApproval",
+              proposalId: "prop-create-1",
+            },
+            draftId: null,
+            generation: null,
+            envelope: null,
+          },
+        }),
+      },
+    });
+
+    expect(element.pendingEditorApproval).toMatchObject({
+      status: "awaiting-approval",
+      operationInstanceId: "op-create-1",
+      proposalId: "prop-create-1",
+    });
+    expect(element.composition.state).toBe(beforeState);
+    expect(element.toolCallOrchestrator.draftId).toBe(beforeDraftId);
+    expect(element.toolCallOrchestrator.generation).toBe(beforeGeneration);
+    expect(
+      chat.activityLog
+        .entries()
+        .some(
+          (entry) =>
+            entry.type === "composition_command_rejected" &&
+            entry.detail?.toolName === "honua_studio_create_draft" &&
+            entry.detail?.code === "approval-pending",
+        ),
+    ).toBe(true);
+
+    element.discardEditorApprovalHold();
+    onEvent({
+      type: "toolResult",
+      result: {
+        ok: true,
+        toolName: "honua_studio_create_draft",
+        draft: {
+          draftId: "draft-unapproved",
+          packageKey: "pkg-live-pending-create",
+          generation: 99,
+          operation: {
+            operationId: "studio.draft.create",
+            operationInstanceId: "op-create-2",
+            status: "RequiresApproval",
+            proposalId: "prop-create-2",
+          },
+        },
+        content: "{}",
+      },
+    });
+
+    expect(element.pendingEditorApproval).toMatchObject({
+      status: "awaiting-approval",
+      operationInstanceId: "op-create-2",
+      proposalId: "prop-create-2",
+    });
+    expect(element.toolCallOrchestrator.draftId).toBe(beforeDraftId);
+    expect(element.toolCallOrchestrator.generation).toBe(beforeGeneration);
+    expect(element.composition.state).toBe(beforeState);
+  });
+
   it("hands an assigned catalog straight to the auto-composed canvas", () => {
     const element = mount();
     element.sourceCatalog = [{ id: "hi-parcels", title: "Parcels", protocol: "ogc-features", geometryType: "Polygon" }];
