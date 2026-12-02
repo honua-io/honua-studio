@@ -100,6 +100,11 @@ function isLowSurrogate(code: number): boolean {
   return code >= 0xdc00 && code <= 0xdfff;
 }
 
+function nextPrintableChunk(text: string, index: number, code: number): string {
+  const hasLowSurrogate = index + 1 < text.length && isLowSurrogate(text.charCodeAt(index + 1));
+  return isHighSurrogate(code) && hasLowSurrogate ? text.slice(index, index + 2) : text[index]!;
+}
+
 /**
  * Strips C0/DEL/C1 and bidirectional override control characters from
  * descriptive metadata, collapses line/tab control runs into a single ASCII
@@ -113,21 +118,17 @@ function sanitizeUntrustedText(raw: unknown, maxLength: number): string {
   for (let index = 0; index < text.length && result.length < maxLength; index++) {
     const code = text.charCodeAt(index);
     if (isLineOrTabControl(code)) {
-      if (!collapsedSpace) {
-        result += " ";
-        collapsedSpace = true;
-      }
+      result += collapsedSpace ? "" : " ";
+      collapsedSpace = true;
       continue;
     }
     if (isStrippedControl(code)) continue;
 
     collapsedSpace = false;
-    const isSurrogatePair =
-      isHighSurrogate(code) && index + 1 < text.length && isLowSurrogate(text.charCodeAt(index + 1));
-    const width = isSurrogatePair ? 2 : 1;
-    if (result.length + width > maxLength) break;
-    result += isSurrogatePair ? text.slice(index, index + 2) : text[index];
-    if (isSurrogatePair) index++;
+    const chunk = nextPrintableChunk(text, index, code);
+    if (result.length + chunk.length > maxLength) break;
+    result += chunk;
+    index += chunk.length - 1;
   }
 
   return result;
@@ -228,35 +229,36 @@ function sanitizeStyles(
   return { items, truncated: raw.length > limit || omitted };
 }
 
+function sanitizeLayerEntry(layer: CompositionState["layers"][number]): {
+  readonly entry?: SanitizedLayerEntry;
+  readonly omitted: boolean;
+} {
+  const id = validateIdentifier(layer.id, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+  const sourceId = validateIdentifier(layer.sourceId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+  if (id === undefined || sourceId === undefined) return { omitted: true };
+  if (!layer.styleRef) return { entry: { id, sourceId }, omitted: false };
+
+  const styleId = validateIdentifier(layer.styleRef.styleId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
+  if (styleId === undefined) return { entry: { id, sourceId }, omitted: true };
+  return { entry: { id, sourceId, styleId }, omitted: false };
+}
+
 function sanitizeLayers(composition: CompositionState): {
   readonly layers: readonly SanitizedLayerEntry[];
   readonly layersTruncated: boolean;
   readonly referencedStyleIds: readonly string[];
 } {
   const rawLayers = composition.layers;
-  const boundedLayers = rawLayers.slice(0, MAX_LAYERS_LIMIT);
   const layers: SanitizedLayerEntry[] = [];
   const referencedStyles = new Set<string>();
   let omitted = false;
 
-  for (const layer of boundedLayers) {
-    const id = validateIdentifier(layer.id, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
-    const sourceId = validateIdentifier(layer.sourceId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
-    if (id === undefined || sourceId === undefined) {
-      omitted = true;
-      continue;
-    }
-    let styleId: string | undefined;
-    if (layer.styleRef) {
-      styleId = validateIdentifier(layer.styleRef.styleId, STUDIO_SYSTEM_PROMPT_FIELD_LIMITS.id);
-      if (styleId === undefined) omitted = true;
-      else referencedStyles.add(styleId);
-    }
-    layers.push({
-      id,
-      sourceId,
-      ...(styleId !== undefined ? { styleId } : {}),
-    });
+  for (const layer of rawLayers.slice(0, MAX_LAYERS_LIMIT)) {
+    const result = sanitizeLayerEntry(layer);
+    omitted = omitted || result.omitted;
+    if (!result.entry) continue;
+    layers.push(result.entry);
+    if (result.entry.styleId !== undefined) referencedStyles.add(result.entry.styleId);
   }
 
   return {
