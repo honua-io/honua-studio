@@ -34,7 +34,7 @@ import { COMPOSITION_STYLE_LAYER_IDS } from "../styles/map-style-edit.js";
  * @module
  */
 
-import type { HonuaMapPackage, HonuaMapPackageSourceBinding, HonuaStyleRefBody } from "@honua/sdk-js/runtime";
+import type { HonuaMapDocument, HonuaMapDocumentSourceBinding, HonuaStyleRefBody } from "@honua/sdk-js/runtime";
 import type { HonuaLayerSpecification, HonuaStyleSpecification } from "@honua/sdk-js/style";
 
 import { type CompositionLayer, type CompositionState, canonicalCompositionJson } from "../composition/model.js";
@@ -108,7 +108,7 @@ export interface UnresolvedCompositionLayer {
 }
 
 export interface CompositionMapProjection {
-  readonly mapPackage: HonuaMapPackage;
+  readonly mapPackage: HonuaMapDocument;
   /** Composition layer ids that made it into the style, in draw order. */
   readonly renderedLayerIds: readonly string[];
   readonly unresolved: readonly UnresolvedCompositionLayer[];
@@ -257,7 +257,7 @@ export function compositionToMapPackage(
   const existingRenderIds = new Set(mapSpec.layers.map((layer) => layer.id));
   const knownOwnerIds = new Set(state.layers.map((layer) => layer.id));
   const inlineBodies = Object.fromEntries((state.styleRefs ?? []).map((ref) => [ref.styleId, ref.body]));
-  const sourceBindings: HonuaMapPackageSourceBinding[] = [];
+  const sourceBindings: HonuaMapDocumentSourceBinding[] = [];
   const styleRefs: {
     styleId: string;
     body?: HonuaStyleRefBody;
@@ -357,7 +357,7 @@ export function compositionToMapPackage(
         mapSpec.sources[styleSourceId] = resolvedSource as HonuaStyleSpecification["sources"][string];
       const durable = state.sourceBindings?.find((binding) => binding.sourceId === styleSourceId);
       if (durable && !audience) sourceBindings.push(structuredClone(durable));
-      else if (resolution.binding) sourceBindings.push(resolution.binding as HonuaMapPackageSourceBinding);
+      else if (resolution.binding) sourceBindings.push(resolution.binding as HonuaMapDocumentSourceBinding);
     }
 
     if (composeLayer && !existingRenderIds.has(layer.id))
@@ -599,7 +599,7 @@ export function compositionToMapPackage(
   }
 
   const initialView = projectInitialView(state);
-  const mapPackage: HonuaMapPackage = {
+  const mapPackage: HonuaMapDocument = {
     mapPackageId: options.mapPackageId ?? DEFAULT_MAP_PACKAGE_ID,
     format: "honua_map_package.v1",
     sourceBindings,
@@ -620,7 +620,7 @@ export function compositionToMapPackage(
 }
 
 /** `CompositionView` → `HonuaMapPackageInitialView`. Returns `undefined` for an entirely unset view so the package omits the field rather than carrying an empty object. */
-function projectInitialView(state: CompositionState): HonuaMapPackage["initialView"] | undefined {
+function projectInitialView(state: CompositionState): HonuaMapDocument["initialView"] | undefined {
   const { bbox, center, zoom, pitch, bearing } = state.view;
   if (
     bbox === undefined &&

@@ -255,8 +255,8 @@ draft is attached. `setEditorConversation(messages)` projects authorized host
 conversation into its transcript projection without changing the SDK's model history;
 it returns false while that bridge streams. The host owns the visible conversation.
 
-The Console bundle uses the public `@honua/sdk-js@0.2.7` package. Install the
-locked dependency graph normally:
+The Console bundle uses the public `@honua/sdk-js@0.5.2`, `@honua/app-platform@0.5.2`,
+and `@honua/sdk@0.5.2` packages. Install the locked dependency graph normally:
 
 ```sh
 npm ci
@@ -264,9 +264,10 @@ npm run build:console-assets
 ```
 
 Build the pinned Maputnik assets first as described in the editor setup. The
-build checks every installed SDK file against `scripts/sdk-public-receipt.json`,
-and checks its version, tarball URL and registry integrity against the lockfile.
-The receipt identifies release source `5765b427f421dca9c42832ae450fa1c5aad882c2`;
+build checks every installed package file against `scripts/sdk-public-receipt.json`,
+`scripts/app-platform-public-receipt.json`, and `scripts/sdk-core-public-receipt.json`,
+and checks each package's version, tarball URL and registry integrity against the lockfile.
+The receipts identify release source `df8c6bbb3c1fb4ea228721f3e7446a975187c73d`;
 `SDK-PROVENANCE.json` and license notices travel with the bundle. Registry package
 verification does not establish installed workflow or cloud qualification.
 

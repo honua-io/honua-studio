@@ -1,4 +1,4 @@
-import type { HonuaMapPackageSourceBinding } from "@honua/sdk-js/runtime";
+import type { HonuaMapDocumentSourceBinding } from "@honua/sdk-js/runtime";
 /**
  * Typed wrappers over `McpClient.callTool` for 18 `honua_studio_*` tools
  * (honua-server#3002; `gh pr diff 3016` in honua-server — draft lifecycle:
@@ -83,7 +83,7 @@ export interface StudioMcpInteractionInput {
 }
 
 export interface StudioCompositionBodyWire {
-  readonly sourceBindings?: readonly HonuaMapPackageSourceBinding[];
+  readonly sourceBindings?: readonly HonuaMapDocumentSourceBinding[];
   readonly styleRefs?: readonly CompositionStyleDefinition[];
   readonly mapSpec?: MapStyleDocument;
   readonly layers: readonly StudioMcpLayerInput[];

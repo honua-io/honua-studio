@@ -1,4 +1,4 @@
-import type { HonuaMapPackageSourceBinding } from "@honua/sdk-js/runtime";
+import type { HonuaMapDocumentSourceBinding } from "@honua/sdk-js/runtime";
 import type { CompositionStyleDefinition, MapStyleDocument } from "../styles/map-style-edit.js";
 /**
  * Composition state — the pure-data, serializable model the composition
@@ -10,7 +10,7 @@ import type { CompositionStyleDefinition, MapStyleDocument } from "../styles/map
  * server draft (`history.ts`'s `DraftSync` / `CompositionDraftStore` seam)
  * owns persistence, and undo/redo (`history.ts`) maps to draft revisions
  * through `DraftSync` — over `FixtureDraftStore` in fixture mode, or over
- * `@honua/sdk-js/studio`'s `HonuaStudioLifecycleClient.drafts` through
+ * `@honua/app-platform/studio`'s `HonuaStudioLifecycleClient.drafts` through
  * `../lifecycle/composition-draft-store.ts` against a real server.
  *
  * These types are **not** the durable wire shape and are not meant to become
@@ -289,7 +289,7 @@ export type CompositionTarget =
 /** The full composition state: a serializable, diffable projection of one composed app. */
 export interface CompositionState {
   readonly version: typeof COMPOSITION_STATE_VERSION;
-  readonly sourceBindings?: readonly HonuaMapPackageSourceBinding[];
+  readonly sourceBindings?: readonly HonuaMapDocumentSourceBinding[];
   readonly styleRefs?: readonly CompositionStyleDefinition[];
   readonly mapSpec?: MapStyleDocument;
   readonly layers: readonly CompositionLayer[];

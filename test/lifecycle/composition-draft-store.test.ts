@@ -7,8 +7,8 @@
  * and the generation-conflict path the whole `DraftSync` rebase loop hangs on
  * fires off a real `409` from a real server rather than a hand-rolled stub.
  */
-import { HonuaClient } from "@honua/sdk-js/honua";
-import { createHonuaStudioLifecycleClient } from "@honua/sdk-js/studio";
+import { createHonuaStudioLifecycleClient } from "@honua/app-platform/studio";
+import { HonuaClient } from "@honua/sdk";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { mintFixtureAccessToken, startMockServer } from "../../mock-server.mjs";
