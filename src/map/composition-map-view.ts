@@ -38,7 +38,7 @@ import type { MapStyleDocument } from "../styles/map-style-edit.js";
  */
 
 import { composeStyle } from "@honua/sdk-js/runtime";
-import type { HonuaMapPackage } from "@honua/sdk-js/runtime";
+import type { HonuaMapDocument } from "@honua/sdk-js/runtime";
 import type { HonuaStyleSpecification } from "@honua/sdk-js/style";
 
 import type { AuthSession } from "../auth/types.js";
@@ -456,7 +456,7 @@ export class CompositionMapView {
     return observations;
   }
 
-  public get mapPackage(): HonuaMapPackage | undefined {
+  public get mapPackage(): HonuaMapDocument | undefined {
     return this.#projection?.mapPackage;
   }
 
@@ -718,7 +718,7 @@ export class CompositionMapView {
    * while composition state stays correct. Do not reintroduce a local pass:
    * if that symptom returns, it is an SDK regression.
    */
-  async #composeSafely(mapPackage: HonuaMapPackage): Promise<HonuaStyleSpecification> {
+  async #composeSafely(mapPackage: HonuaMapDocument): Promise<HonuaStyleSpecification> {
     try {
       return await composeStyle(mapPackage, mapPackage.mapSpec, {});
     } catch (error) {

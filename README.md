@@ -49,7 +49,7 @@ workflow qualification remain separate from the producer's fixture checks.
   by honua-server's `honua_studio_*` MCP tools. No arbitrary code eval; a live
   activity log shows every action, replayable step by step.
 - **Durable artifacts** — Maps and Apps serialize to the Studio content
-  kinds (`@honua/sdk-js/studio`) and save through
+  kinds (`@honua/app-platform/studio`) and save through
   [honua-server](https://github.com/honua-io/honua-server)'s Studio content
   lifecycle: Drafts, immutable Versions, comparisons, release, rollback. Saving an active editor
   Version records the rendered center, zoom, bearing and pitch; reopening restores that view.
@@ -299,8 +299,9 @@ without establishing a real assistant pass.
   (`src/gp/job-client.ts`, [#35](https://github.com/honua-io/honua-studio/issues/35))
   continues to use the fixture job store.
 - **Fixture chat and MCP clients remain local.** The
-  `@honua/sdk-js` pin is `0.2.7`
-  ([#30](https://github.com/honua-io/honua-studio/issues/30)), which carries
+  `@honua/sdk-js` / `@honua/app-platform` / `@honua/sdk` pin is `0.5.2`
+  ([#30](https://github.com/honua-io/honua-studio/issues/30),
+  [#260](https://github.com/honua-io/honua-studio/issues/260)), which carries
   the SDK's declarative interaction compiler and Studio lifecycle client —
   both now in use, the second behind `src/lifecycle/composition-draft-store.ts`.
   Live model turns now use `@honua/sdk-js/studio-agent`; the local chat

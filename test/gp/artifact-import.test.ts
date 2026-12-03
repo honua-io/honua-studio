@@ -80,15 +80,21 @@ describe("durable artifact import jobs", () => {
     const storage = memory();
     let scope = "first";
     let complete!: (value: Response) => void;
+    let started!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
     const fetch = vi.fn(
       (_path: string, _init?: RequestInit) =>
         new Promise<Response>((resolve) => {
           complete = resolve;
+          started();
         }),
     );
     const instance = tracker(fetch, storage, () => scope);
     instance.start("job-1", source);
     const pending = instance.resume();
+    await entered;
     scope = "second";
     complete(
       response({
@@ -132,15 +138,21 @@ describe("durable artifact import jobs", () => {
 it("pins the retained job while a delayed status response is in flight", async () => {
   const storage = memory();
   let release!: (value: Response) => void;
+  let started!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    started = resolve;
+  });
   const fetch = vi.fn(
     (_path: string, _init?: RequestInit) =>
       new Promise<Response>((resolve) => {
         release = resolve;
+        started();
       }),
   );
   const first = tracker(fetch, storage);
   first.start("first", source);
   const pending = first.resume();
+  await entered;
   tracker(vi.fn(), storage).start("second", { ...source, runId: "e".repeat(32) });
   release(
     response({ jobId: "first", status: "Completed", tableName: "old", physicalTableName: "old", schema: "honua_data" }),
@@ -150,15 +162,21 @@ it("pins the retained job while a delayed status response is in flight", async (
 it("never changes cancellation reconciliation to a newer job stored by another tab", async () => {
   const storage = memory();
   let release!: (value: Response) => void;
+  let started!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    started = resolve;
+  });
   const fetch = vi.fn(
     (_path: string, _init?: RequestInit) =>
       new Promise<Response>((resolve) => {
         release = resolve;
+        started();
       }),
   );
   const first = tracker(fetch, storage);
   first.start("first", source);
   const pending = first.cancel();
+  await entered;
   tracker(vi.fn(), storage).start("second", { ...source, runId: "e".repeat(32) });
   release(response({ jobId: "first", message: "Cancellation requested" }));
   await expect(pending).rejects.toThrow("saved import job changed");

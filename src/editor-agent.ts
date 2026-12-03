@@ -19,6 +19,8 @@ export function createEditorAgentSession(options: {
 }) {
   return createStudioAgentSession({
     baseUrl: "/api",
+    // Console's BFF mounts MCP at /api/mcp; @honua/sdk-js >= 0.5 strips /api unless mcpBaseUrl is explicit.
+    mcpBaseUrl: "/api",
     mcpWorkflowView: "workspace",
     workflowKnowledge: true,
     certification: options.certification,

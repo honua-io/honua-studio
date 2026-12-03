@@ -1,4 +1,4 @@
-import { type HonuaMapPackage, composeStyle } from "@honua/sdk-js/runtime";
+import { type HonuaMapDocument, composeStyle } from "@honua/sdk-js/runtime";
 import type { HonuaStyleSpecification } from "@honua/sdk-js/style";
 import type { AuthSession } from "../auth/types.js";
 import type { CatalogDataset } from "../client/studio-client.js";
@@ -52,12 +52,12 @@ export function createSharedStylePreview(options: SharedStylePreviewOptions) {
 
   async function project(candidate: MapStyleDocument): Promise<{
     style: HonuaStyleSpecification;
-    view?: HonuaMapPackage["initialView"];
+    view?: HonuaMapDocument["initialView"];
     bounds?: readonly [number, number, number, number];
   }> {
     const errors = validateMapStyleEdit(baseline, candidate);
     if (errors.length) throw new Error(errors[0]);
-    let pkg: HonuaMapPackage;
+    let pkg: HonuaMapDocument;
     if (consumer.kind === "source") {
       const selected = consumer.catalogSourceId;
       const style = structuredClone(candidate) as unknown as HonuaStyleSpecification;
@@ -86,7 +86,7 @@ export function createSharedStylePreview(options: SharedStylePreviewOptions) {
         if (projection.unresolved.length) throw new Error(projection.unresolved[0]!.reason);
         pkg = projection.mapPackage;
       } else if ((body as { format?: unknown }).format === "honua_map_package.v1")
-        pkg = structuredClone(body) as HonuaMapPackage;
+        pkg = structuredClone(body) as HonuaMapDocument;
       else throw new Error("The selected map consumer is not a supported canonical map.");
       if (!pkg.styleRefs?.some((reference) => reference.styleId === options.styleId && !reference.body))
         throw new Error("The selected map has no live reference to this shared style.");

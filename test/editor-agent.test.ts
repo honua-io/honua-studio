@@ -50,7 +50,8 @@ it("refreshes the same actual SDK session catalog with fresh approval and absent
     inputSchema: { type: "object", properties: {} },
     _meta: { "honua.studio": { family, view: "lifecycle", revision: "test" } },
   });
-  const fetchImpl: typeof fetch = async (_input, init) => {
+  const fetchImpl: typeof fetch = async (input, init) => {
+    expect(String(input)).toBe("/api/mcp");
     const request = JSON.parse(String(init?.body));
     if (request.method === "notifications/initialized") return new Response(null, { status: 202 });
     if (request.method !== "initialize" && request.method !== "tools/list")
@@ -93,7 +94,8 @@ it("refreshes the same actual SDK session catalog with fresh approval and absent
 it("starts bounded and switches workflow views on the same SDK session without granting process execution", async () => {
   const requestedViews: string[] = [];
   let initializations = 0;
-  const fetchImpl: typeof fetch = async (_input, init) => {
+  const fetchImpl: typeof fetch = async (input, init) => {
+    expect(String(input)).toBe("/api/mcp");
     const request = JSON.parse(String(init?.body));
     if (request.method === "notifications/initialized") return new Response(null, { status: 202 });
     let result: object;

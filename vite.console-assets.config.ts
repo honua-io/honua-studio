@@ -5,33 +5,58 @@ import { defineConfig } from "vite";
 import { licenseNotices } from "./scripts/lib/license-notices.mjs";
 import { type SdkPayloadReceipt, verifySdkPayload } from "./scripts/lib/verify-sdk-payload.mjs";
 
-// Verify the installed public package against its registry archive and lockfile.
-// This receipt identifies package bytes; installed workflow qualification is separate.
-const sdkReceiptBytes = readFileSync(resolve("scripts/sdk-public-receipt.json"));
-const sdkReceiptSha256 = "8310496daa3b0f2b92a635c95fc3a6998790893943b693b835d5c3e83901924b";
-if (createHash("sha256").update(sdkReceiptBytes).digest("hex") !== sdkReceiptSha256)
-  throw new Error("The public SDK receipt changed without explicit qualification.");
-const sdkReceipt = JSON.parse(sdkReceiptBytes.toString("utf8")) as SdkPayloadReceipt & {
+type PublicPackageReceipt = SdkPayloadReceipt & {
   name: string;
   version: string;
   registry: string;
   tarball: string;
   integrity: string;
 };
-const installedSdk = JSON.parse(readFileSync(resolve("node_modules/@honua/sdk-js/package.json"), "utf8"));
-const lockedSdk = JSON.parse(readFileSync(resolve("package-lock.json"), "utf8")).packages["node_modules/@honua/sdk-js"];
-if (
-  sdkReceipt.name !== "@honua/sdk-js" ||
-  sdkReceipt.version !== "0.2.7" ||
-  sdkReceipt.registry !== "https://registry.npmjs.org" ||
-  installedSdk.name !== sdkReceipt.name ||
-  installedSdk.version !== sdkReceipt.version ||
-  lockedSdk.version !== sdkReceipt.version ||
-  lockedSdk.integrity !== sdkReceipt.integrity ||
-  lockedSdk.resolved !== sdkReceipt.tarball
-)
-  throw new Error("The installed SDK and lockfile must identify the verified public registry package.");
-verifySdkPayload(resolve("node_modules/@honua/sdk-js"), sdkReceipt);
+
+type CombinedPublicSdkReceipt = PublicPackageReceipt & {
+  companionPackages: Record<string, PublicPackageReceipt>;
+};
+
+const PINNED_SDK_VERSION = "0.5.2";
+const lockPackages = JSON.parse(readFileSync(resolve("package-lock.json"), "utf8")).packages as Record<
+  string,
+  { version?: string; integrity?: string; resolved?: string }
+>;
+
+// Verify each installed public Honua package against its registry archive and lockfile.
+// These receipts identify package bytes; installed workflow qualification is separate.
+const sdkReceiptBytes = readFileSync(resolve("scripts/sdk-public-receipt.json"));
+const sdkReceiptSha256 = "491df2c6ec335faa0107d66f8292747227f5e23429ccf78d30ee4673a058664e";
+if (createHash("sha256").update(sdkReceiptBytes).digest("hex") !== sdkReceiptSha256)
+  throw new Error("The public SDK receipt changed without explicit qualification.");
+const sdkReceipt = JSON.parse(sdkReceiptBytes.toString("utf8")) as CombinedPublicSdkReceipt;
+
+function verifyPublicPackage(packageName: string, receipt: PublicPackageReceipt | undefined): PublicPackageReceipt {
+  const installed = JSON.parse(readFileSync(resolve(`node_modules/${packageName}/package.json`), "utf8")) as {
+    name?: string;
+    version?: string;
+  };
+  const locked = lockPackages[`node_modules/${packageName}`];
+  if (
+    !receipt ||
+    receipt.name !== packageName ||
+    receipt.version !== PINNED_SDK_VERSION ||
+    receipt.registry !== "https://registry.npmjs.org" ||
+    installed.name !== receipt.name ||
+    installed.version !== receipt.version ||
+    locked?.version !== receipt.version ||
+    locked?.integrity !== receipt.integrity ||
+    locked?.resolved !== receipt.tarball
+  )
+    throw new Error(`The installed ${packageName} and lockfile must identify the verified public registry package.`);
+  verifySdkPayload(resolve(`node_modules/${packageName}`), receipt);
+  return receipt;
+}
+
+verifyPublicPackage("@honua/sdk-js", sdkReceipt);
+const verifiedCompanions = ["@honua/app-platform", "@honua/sdk"].map((name) =>
+  verifyPublicPackage(name, sdkReceipt.companionPackages?.[name]),
+);
 
 export default defineConfig({
   // Resolve worker and other emitted assets from their module, so the same
@@ -95,6 +120,14 @@ export default defineConfig({
               receiptSha256: sdkReceiptSha256,
               tarballSha256: sdkReceipt.artifactSha256,
               sessionSha256: sdkReceipt.files["dist/src/studio-agent/session.js"],
+              companionPackages: verifiedCompanions.map((receipt) => ({
+                name: receipt.name,
+                version: receipt.version,
+                sourceCommit: receipt.sourceCommit,
+                tarball: receipt.tarball,
+                integrity: receipt.integrity,
+                tarballSha256: receipt.artifactSha256,
+              })),
             },
             null,
             2,

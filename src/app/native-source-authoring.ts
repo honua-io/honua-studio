@@ -1,4 +1,4 @@
-import type { HonuaMapPackageSourceBinding } from "@honua/sdk-js/runtime";
+import type { HonuaMapDocumentSourceBinding } from "@honua/sdk-js/runtime";
 import type { CompositionState } from "../composition/model.js";
 import {
   type CompositionSourceDescriptor,
@@ -18,7 +18,7 @@ export function bindNativeAuthoringSources(
     const resolution = resolveCompositionSource(layer, { catalog });
     if ("reason" in resolution || !resolution.binding) return layer;
     changed = true;
-    bindings.set(layer.sourceId, resolution.binding as HonuaMapPackageSourceBinding);
+    bindings.set(layer.sourceId, resolution.binding as HonuaMapDocumentSourceBinding);
     const metadata = layer.metadata?.honua;
     const honua = metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {};
     return {
