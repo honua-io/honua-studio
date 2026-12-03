@@ -264,10 +264,10 @@ npm run build:console-assets
 ```
 
 Build the pinned Maputnik assets first as described in the editor setup. The
-build checks every installed package file against `scripts/sdk-public-receipt.json`,
-`scripts/app-platform-public-receipt.json`, and `scripts/sdk-core-public-receipt.json`,
+build checks every installed package file against `scripts/sdk-public-receipt.json`
+(including its `@honua/app-platform` and `@honua/sdk` companion package entries),
 and checks each package's version, tarball URL and registry integrity against the lockfile.
-The receipts identify release source `df8c6bbb3c1fb4ea228721f3e7446a975187c73d`;
+The receipt identifies release source `df8c6bbb3c1fb4ea228721f3e7446a975187c73d`;
 `SDK-PROVENANCE.json` and license notices travel with the bundle. Registry package
 verification does not establish installed workflow or cloud qualification.
 
