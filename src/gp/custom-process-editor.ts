@@ -58,6 +58,12 @@ class LocalProcessRequestError extends Error {
     );
   }
 }
+interface UploadAttempt {
+  readonly imports: ArtifactImportTracker;
+  readonly upload: ImportAuthority;
+  readonly source: ArtifactImportSource;
+  readonly form: FormData;
+}
 type UploadAnswer = {
   success?: boolean;
   tableName?: string;
@@ -350,14 +356,9 @@ export class LocalProcessEditor {
     form.set("UploadId", imports.uploadId(upload));
     form.set("File", new Blob([content]), artifactPath.split("/").at(-1)!);
     form.set("TableName", tableName);
-    return this.#submitUpload(imports, upload, source, form);
+    return this.#submitUpload({ imports, upload, source, form });
   }
-  async #submitUpload(
-    imports: ArtifactImportTracker,
-    upload: ImportAuthority,
-    source: ArtifactImportSource,
-    form: FormData,
-  ): Promise<ProcessImportReceipt> {
+  async #submitUpload({ imports, upload, source, form }: UploadAttempt): Promise<ProcessImportReceipt> {
     let response: Response;
     let imported: UploadAnswer | undefined;
     try {

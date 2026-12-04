@@ -14,6 +14,7 @@ export interface ImportFailure {
 
 const WARNING_CODE = "import.warning";
 const FALLBACK_MESSAGE = "The server reported that the import failed.";
+const IMPORT_CODE_PREFIX = "import.";
 const REQUEST_TIMEOUT = 408;
 
 type Fields = Record<string, unknown>;
@@ -26,13 +27,20 @@ function entries(value: unknown): Fields[] {
   return Array.isArray(value) ? value.filter((item): item is Fields => typeof item === "object" && item !== null) : [];
 }
 
-function rowError(code: unknown, message: unknown, path: unknown, field: unknown): ImportRowError | undefined {
-  const reason = text(message);
+interface ReportedRow {
+  readonly code: unknown;
+  readonly message: unknown;
+  readonly path: unknown;
+  readonly field: unknown;
+}
+
+function rowError(row: ReportedRow): ImportRowError | undefined {
+  const reason = text(row.message);
   if (!reason) return undefined;
-  const pointer = text(path);
-  const fieldName = text(field);
+  const pointer = text(row.path);
+  const fieldName = text(row.field);
   return {
-    code: text(code) ?? "import.row_failed",
+    code: text(row.code) ?? "import.row_failed",
     message: reason,
     ...(pointer ? { path: pointer } : {}),
     ...(fieldName ? { field: fieldName } : {}),
@@ -51,7 +59,7 @@ function fromProblem(problem: Fields): ImportFailure {
     message: text(problem.detail) ?? text(problem.title) ?? FALLBACK_MESSAGE,
     errors: listed
       .filter((item) => item.code !== WARNING_CODE)
-      .map((item) => rowError(item.code, item.message, item.path, item.fieldId))
+      .map((item) => rowError({ code: item.code, message: item.message, path: item.path, field: item.fieldId }))
       .filter(present),
     warnings: listed
       .filter((item) => item.code === WARNING_CODE)
@@ -67,12 +75,12 @@ function fromResult(result: Fields): ImportFailure {
     message: text(result.errorMessage) ?? FALLBACK_MESSAGE,
     errors: entries(result.validationErrors)
       .map((issue) =>
-        rowError(
-          issue.code,
-          issue.message,
-          Number.isInteger(issue.featureIndex) ? `/features/${issue.featureIndex}` : undefined,
-          issue.field,
-        ),
+        rowError({
+          code: issue.code,
+          message: issue.message,
+          path: Number.isInteger(issue.featureIndex) ? `/features/${issue.featureIndex}` : undefined,
+          field: issue.field,
+        }),
       )
       .filter(present),
     warnings: Array.isArray(result.warnings) ? result.warnings.map(text).filter(present) : [],
@@ -103,18 +111,20 @@ async function bodyOf(response: Response): Promise<unknown> {
   }
 }
 
+function isClientRefusal(status: number): boolean {
+  return status >= 400 && status < 500 && status !== REQUEST_TIMEOUT;
+}
+
 /**
- * Reads a refused import. Returns undefined when the outcome is unknown: an answer without an import
- * problem from a gateway or timeout may follow an upload the server accepted.
+ * Reads a refused import. Returns undefined when the outcome is unknown: a timeout, or a 5xx whose
+ * body is not an import problem (a gateway's own problem included), may follow an accepted upload.
  */
 export async function refusedImport(response: Response): Promise<ImportFailure | undefined> {
   const body = await bodyOf(response);
   const failure = importProblem(body) ?? failedImportResult(body);
-  if (failure) return failure;
-  const clientError = response.status >= 400 && response.status < 500 && response.status !== REQUEST_TIMEOUT;
-  return clientError
-    ? { message: `The server refused the import (HTTP ${response.status}).`, errors: [], warnings: [] }
-    : undefined;
+  if (isClientRefusal(response.status))
+    return failure ?? { message: `The server refused the import (HTTP ${response.status}).`, errors: [], warnings: [] };
+  return failure?.code?.startsWith(IMPORT_CODE_PREFIX) ? failure : undefined;
 }
 
 export function describeImportFailure(failure: ImportFailure): string {

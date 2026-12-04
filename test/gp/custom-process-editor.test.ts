@@ -272,7 +272,16 @@ describe("artifact import acceptance boundaries", () => {
     [422, rowProblem],
     [409, { ...rowProblem, status: 409, detail: "The target table is owned elsewhere.", errors: undefined }],
     [413, { ...rowProblem, status: 413, detail: "The file is too large.", errors: undefined }],
-    [500, { ...rowProblem, status: 500, detail: "The import failed on the server.", errors: undefined }],
+    [
+      500,
+      {
+        ...rowProblem,
+        status: 500,
+        detail: "The import failed on the server.",
+        code: "import.server_fault",
+        errors: undefined,
+      },
+    ],
   ])("reports a %s import problem as a definite failure and clears the upload intent", async (status, problem) => {
     const saved = storage();
     const { bytes, receipt } = await artifact();
@@ -282,7 +291,7 @@ describe("artifact import acceptance boundaries", () => {
     );
     const client = new LocalProcessEditor({ ...options, commandStorage: saved, fetchImpl });
     const observed = await client.importArtifact(receipt, "points.geojson", "points");
-    expect(observed).toMatchObject({ status: "failed", code: "import.all_rows_failed" });
+    expect(observed).toMatchObject({ status: "failed", code: problem.code });
     expect(observed.message).toContain(problem.detail);
     expect([...saved.entries.values()]).toEqual([""]);
   });
@@ -343,6 +352,11 @@ describe("artifact import acceptance boundaries", () => {
     [502, "<html>Bad Gateway</html>", "text/html"],
     [503, "", "text/plain"],
     [408, "", "text/plain"],
+    [
+      504,
+      JSON.stringify({ status: 504, title: "Gateway Timeout", detail: "Upstream timed out." }),
+      "application/problem+json",
+    ],
   ])("keeps the upload intent when a %s answer carries no import problem", async (status, body, type) => {
     const saved = storage();
     const { bytes, receipt } = await artifact();
