@@ -1,4 +1,5 @@
 import { createHonuaAdminClient } from "@honua/app-platform/control-plane";
+import type { ImportRowError } from "./import-failure.js";
 
 export interface ImportedProcessDataset {
   readonly tableName: string;
@@ -12,6 +13,9 @@ export interface ProcessImportReceipt {
   readonly dataset?: ImportedProcessDataset;
   readonly message?: string;
   readonly cancellationRequested?: boolean;
+  readonly code?: string;
+  readonly errors?: readonly ImportRowError[];
+  readonly warnings?: readonly string[];
 }
 export interface ArtifactImportSource {
   readonly projectId: string;

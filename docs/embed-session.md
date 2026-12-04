@@ -240,7 +240,11 @@ immutable project/fixture snapshots and the installed GP devkit inside a pinned
 container. A successful file run is not an imported dataset or a published layer:
 the custom-code adapter verifies artifact bytes, uses normal import, and then
 uses the returned physical dataset identity for publication. Async operations
-remain pending until their actual result is observed.
+remain pending until their actual result is observed. A refused import (a 4xx,
+or any answer carrying an import problem or `success: false`) is failed: the
+receipt carries the reason, error code, per-row errors and warnings, and the
+saved upload reference is cleared. A lost response, a timeout or a 5xx without
+an import problem keeps the reference, since the server may have accepted it.
 
 The host calls `await studio.attachEditorDraft(draftId)` after native turns
 and when restoring a `studio-composition` task. This reads the authorized

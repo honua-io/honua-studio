@@ -1,5 +1,6 @@
 import { ArtifactImportTracker, type ProcessImportReceipt, importedDataset } from "./artifact-import.js";
-import type { ImportedProcessDataset } from "./artifact-import.js";
+import type { ArtifactImportSource, ImportAuthority, ImportedProcessDataset } from "./artifact-import.js";
+import { describeImportFailure, failedImportResult, refusedImport } from "./import-failure.js";
 export type { ImportedProcessDataset, ProcessImportReceipt } from "./artifact-import.js";
 export interface LocalSourceFile {
   readonly path: string;
@@ -57,6 +58,17 @@ class LocalProcessRequestError extends Error {
     );
   }
 }
+type UploadAnswer = {
+  success?: boolean;
+  tableName?: string;
+  physicalTableName?: string;
+  schema?: string;
+  jobId?: string;
+};
+function dataOf<T>(value: unknown): T {
+  const envelope = value as { data?: T };
+  return (envelope.data ?? value) as T;
+}
 export interface PublishedProcessLayer {
   readonly layerId: number;
   readonly serviceName: string;
@@ -79,6 +91,11 @@ export class LocalProcessEditor {
     },
   ) {}
   async #fetch(path: string, init?: RequestInit): Promise<Response> {
+    const response = await this.#send(path, init);
+    if (!response.ok) throw new LocalProcessRequestError(response.status);
+    return response;
+  }
+  async #send(path: string, init?: RequestInit): Promise<Response> {
     const workspaceId = this.options.workspaceId();
     if (
       !workspaceId ||
@@ -99,12 +116,10 @@ export class LocalProcessEditor {
       redirect: "error",
     });
     if (workspaceId !== this.options.workspaceId()) throw new Error("The workspace changed during the request.");
-    if (!response.ok) throw new LocalProcessRequestError(response.status);
     return response;
   }
   async #json<T>(path: string, init?: RequestInit): Promise<T> {
-    const value = (await (await this.#fetch(path, init)).json()) as { data?: T };
-    return (value.data ?? value) as T;
+    return dataOf<T>(await (await this.#fetch(path, init)).json());
   }
   #observe(identity: LocalProjectIdentity, accept = true): LocalProjectIdentity {
     if (
@@ -335,27 +350,37 @@ export class LocalProcessEditor {
     form.set("UploadId", imports.uploadId(upload));
     form.set("File", new Blob([content]), artifactPath.split("/").at(-1)!);
     form.set("TableName", tableName);
-    let imported: {
-      success?: boolean;
-      tableName?: string;
-      physicalTableName?: string;
-      schema?: string;
-      jobId?: string;
-    };
+    return this.#submitUpload(imports, upload, source, form);
+  }
+  async #submitUpload(
+    imports: ArtifactImportTracker,
+    upload: ImportAuthority,
+    source: ArtifactImportSource,
+    form: FormData,
+  ): Promise<ProcessImportReceipt> {
+    let response: Response;
+    let imported: UploadAnswer | undefined;
     try {
-      imported = await this.#json("admin/import/upload", { method: "POST", body: form });
+      response = await this.#send("admin/import/upload", { method: "POST", body: form });
+      if (response.ok) imported = dataOf<UploadAnswer>(await response.json());
     } catch {
       // The server may have accepted the upload before its response was lost.
       // Preserve the exact attempt instead of issuing another mutation.
       return imports.uncertainUpload(upload);
     }
-    imports.assertAuthority(upload);
-    if (imported.jobId) return imports.start(imported.jobId, source, upload);
-    if (imported.success === false) {
-      imports.completeSynchronous(upload);
-      return { status: "failed", message: "The server reported that the import failed." };
+    if (imported?.jobId) {
+      imports.assertAuthority(upload);
+      return imports.start(imported.jobId, source, upload);
     }
-    const dataset = imported.success ? importedDataset(imported) : undefined;
+    const failure = imported ? failedImportResult(imported) : await refusedImport(response);
+    if (!imported && !failure) return imports.uncertainUpload(upload);
+    imports.assertAuthority(upload);
+    if (failure) {
+      imports.completeSynchronous(upload);
+      const { code, errors, warnings } = failure;
+      return { status: "failed", message: describeImportFailure(failure), code, errors, warnings };
+    }
+    const dataset = imported?.success ? importedDataset(imported) : undefined;
     if (!dataset) throw new Error("Import did not return a verified dataset identity.");
     imports.completeSynchronous(upload);
     return { status: "completed", dataset };
