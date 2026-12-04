@@ -246,6 +246,128 @@ describe("artifact import acceptance boundaries", () => {
     expect([...saved.entries.keys()].some((key) => key.includes('"other"'))).toBe(false);
     expect([...saved.entries.values()].every((value) => !value.includes("accepted-original"))).toBe(true);
   });
+  function uploadAnswering(bytes: Uint8Array<ArrayBuffer>, answer: () => Response) {
+    return vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === "POST" ? answer() : new Response(bytes),
+    );
+  }
+  const rowProblem = {
+    type: "https://honua.io/problems/admin",
+    title: "Unprocessable Entity",
+    status: 422,
+    detail: "Every row failed validation.",
+    code: "import.all_rows_failed",
+    errors: [
+      {
+        code: "import.geometry_missing",
+        severity: "error",
+        path: "/features/3",
+        message: "Feature has no geometry.",
+        fieldId: "geometry",
+      },
+      { code: "import.warning", severity: "warning", message: "2 records were skipped." },
+    ],
+  };
+  it.each([
+    [422, rowProblem],
+    [409, { ...rowProblem, status: 409, detail: "The target table is owned elsewhere.", errors: undefined }],
+    [413, { ...rowProblem, status: 413, detail: "The file is too large.", errors: undefined }],
+    [
+      500,
+      {
+        ...rowProblem,
+        status: 500,
+        detail: "The import failed on the server.",
+        code: "import.server_fault",
+        errors: undefined,
+      },
+    ],
+  ])("reports a %s import problem as a definite failure and clears the upload intent", async (status, problem) => {
+    const saved = storage();
+    const { bytes, receipt } = await artifact();
+    const fetchImpl = uploadAnswering(
+      bytes,
+      () => new Response(JSON.stringify(problem), { status, headers: { "content-type": "application/problem+json" } }),
+    );
+    const client = new LocalProcessEditor({ ...options, commandStorage: saved, fetchImpl });
+    const observed = await client.importArtifact(receipt, "points.geojson", "points");
+    expect(observed).toMatchObject({ status: "failed", code: problem.code });
+    expect(observed.message).toContain(problem.detail);
+    expect([...saved.entries.values()]).toEqual([""]);
+  });
+  it("carries per-row errors and warnings from an import problem", async () => {
+    const { bytes, receipt } = await artifact();
+    const fetchImpl = uploadAnswering(
+      bytes,
+      () =>
+        new Response(JSON.stringify(rowProblem), {
+          status: 422,
+          headers: { "content-type": "application/problem+json" },
+        }),
+    );
+    const client = new LocalProcessEditor({ ...options, commandStorage: storage(), fetchImpl });
+    const observed = await client.importArtifact(receipt, "points.geojson", "points");
+    expect(observed.errors).toEqual([
+      {
+        code: "import.geometry_missing",
+        message: "Feature has no geometry.",
+        path: "/features/3",
+        field: "geometry",
+      },
+    ]);
+    expect(observed.warnings).toEqual(["2 records were skipped."]);
+    expect(observed.message).toBe(
+      "Every row failed validation.\n/features/3 geometry: Feature has no geometry.\nWarning: 2 records were skipped.",
+    );
+  });
+  it("reads the reason and rows from a failed import answered with 200", async () => {
+    const saved = storage();
+    const { bytes, receipt } = await artifact();
+    const fetchImpl = uploadAnswering(
+      bytes,
+      () =>
+        new Response(
+          JSON.stringify({
+            success: false,
+            tableName: "points",
+            errorMessage: "Every row failed validation.",
+            errorCode: "import.all_rows_failed",
+            validationErrors: [{ code: "import.geometry_missing", message: "No geometry.", featureIndex: 3 }],
+            warnings: ["2 records were skipped."],
+          }),
+        ),
+    );
+    const client = new LocalProcessEditor({ ...options, commandStorage: saved, fetchImpl });
+    const observed = await client.importArtifact(receipt, "points.geojson", "points");
+    expect(observed).toMatchObject({
+      status: "failed",
+      code: "import.all_rows_failed",
+      errors: [{ code: "import.geometry_missing", message: "No geometry.", path: "/features/3" }],
+      warnings: ["2 records were skipped."],
+    });
+    expect(observed.message).toContain("Every row failed validation.");
+    expect([...saved.entries.values()]).toEqual([""]);
+  });
+  it.each([
+    [502, "<html>Bad Gateway</html>", "text/html"],
+    [503, "", "text/plain"],
+    [408, "", "text/plain"],
+    [
+      504,
+      JSON.stringify({ status: 504, title: "Gateway Timeout", detail: "Upstream timed out." }),
+      "application/problem+json",
+    ],
+  ])("keeps the upload intent when a %s answer carries no import problem", async (status, body, type) => {
+    const saved = storage();
+    const { bytes, receipt } = await artifact();
+    const fetchImpl = uploadAnswering(bytes, () => new Response(body, { status, headers: { "content-type": type } }));
+    const client = new LocalProcessEditor({ ...options, commandStorage: saved, fetchImpl });
+    expect(await client.importArtifact(receipt, "points.geojson", "points")).toMatchObject({
+      status: "unknown",
+      uploadId: expect.any(String),
+    });
+    expect([...saved.entries.values()].join("")).toContain("uploadId");
+  });
 });
 
 it.each([undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1])(
