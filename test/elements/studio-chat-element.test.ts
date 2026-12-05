@@ -58,10 +58,10 @@ const certification: StudioAiTranscriptCertification = {
 
 function signedTranscript(round: number): StudioAiSignedTranscript {
   return {
-    schemaVersion: "honua.studio-ai.transcript.v1",
+    schemaVersion: "honua.studio-ai.transcript.v2",
     canonicalization: "honua-canonical-json-v1",
     digestAlgorithm: "sha-256",
-    signatureAlgorithm: "Ed25519",
+    signatureAlgorithm: "ML-DSA-65",
     keyId: "studio-ai-test",
     canonicalTranscript: btoa(`{"round":${round}}`),
     transcriptDigest: `digest-${round}`,

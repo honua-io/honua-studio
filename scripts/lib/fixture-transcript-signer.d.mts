@@ -4,10 +4,9 @@ import type {
   StudioAiSignedTranscript,
   StudioAiTranscriptSigningManifest,
 } from "@honua/sdk-js/studio-agent";
-export declare function createFixtureTranscriptSigner(): {
+
+export function createFixtureTranscriptSigner(): {
   manifest: StudioAiTranscriptSigningManifest;
-  sign(
-    request: StudioAiChatRequest,
-    events: readonly StudioAiChatEvent[],
-  ): { type: "transcriptProvenance"; provenance: StudioAiSignedTranscript };
+  signFields(fields: Record<string, unknown>): StudioAiSignedTranscript;
+  sign(request: StudioAiChatRequest, events: StudioAiChatEvent[]): StudioAiChatEvent;
 };

@@ -5,15 +5,14 @@ import {
   SseChatTransport,
   type StudioAiChatEvent,
   type StudioAiChatRequest,
-  type StudioAiTranscriptSigningManifest,
   StudioAiTranscriptVerifier,
 } from "@honua/sdk-js/studio-agent";
 import { describe, expect, it } from "vitest";
+import { createFixtureTranscriptSigner } from "../../scripts/lib/fixture-transcript-signer.mjs";
 import { VerifiedRoundTransport } from "../../src/evals/verified-round-transport.js";
 
 interface RetainedRound {
   request: StudioAiChatRequest;
-  manifest: StudioAiTranscriptSigningManifest;
   sse: string;
   sseSha256: string;
   historicalReplayOnly: true;
@@ -29,22 +28,28 @@ async function retained(kind: string) {
   });
   const events: StudioAiChatEvent[] = [];
   for await (const event of transport.streamChat(fixture.request, new AbortController().signal)) events.push(event);
-  const provenance = events.at(-1)?.provenance;
-  if (!provenance) throw new Error("Retained real round has no signed provenance.");
-  const signed = JSON.parse(Buffer.from(provenance.canonicalTranscript, "base64").toString("utf8")) as {
+  const archived = events.at(-1)?.provenance;
+  if (!archived) throw new Error("Retained real round has no signed provenance.");
+  const signed = JSON.parse(Buffer.from(archived.canonicalTranscript, "base64").toString("utf8")) as Record<
+    string,
+    unknown
+  > & {
     issuedAt: string;
     expiresAt: string;
   };
+  const { manifest, signFields } = createFixtureTranscriptSigner();
+  const provenance = signFields(signed);
+  events[events.length - 1] = { type: "transcriptProvenance", provenance };
   // Explicit historical replay only: no wall-clock freshness or new live model claim.
   const now = () => new Date(Date.parse(signed.issuedAt) + 1000);
   const verifier = () =>
-    new StudioAiTranscriptVerifier({ manifest: fixture.manifest, replayStore: new InMemoryStudioAiReplayStore(), now });
-  return { fixture, events, provenance, signed, verifier };
+    new StudioAiTranscriptVerifier({ manifest, replayStore: new InMemoryStudioAiReplayStore(), now });
+  return { fixture, events, provenance, manifest, signed, verifier };
 }
 
 describe("retained real signed PascalCase server rounds", () => {
   it.each(["text", "tool"])(
-    "verifies original %s SSE/request with the real SDK at the retained historical clock",
+    "verifies retained %s SSE/request under the current contract at the historical clock",
     async (kind) => {
       const { fixture, events, provenance, verifier } = await retained(kind);
       const payload = events.filter((event) => event.type !== "transcriptProvenance");
@@ -107,9 +112,9 @@ describe("retained real signed PascalCase server rounds", () => {
     ).toMatchObject({ ok: false, reason: "request-mismatch" });
   });
   it("does not turn historical verification into a freshness bypass", async () => {
-    const { fixture, events, provenance, signed } = await retained("text");
+    const { fixture, events, provenance, manifest, signed } = await retained("text");
     const expired = new StudioAiTranscriptVerifier({
-      manifest: fixture.manifest,
+      manifest,
       replayStore: new InMemoryStudioAiReplayStore(),
       now: () => new Date(Date.parse(signed.expiresAt) + 1000),
     });

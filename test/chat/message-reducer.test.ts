@@ -120,10 +120,10 @@ describe("chat/message-reducer", () => {
 
   it("a transcriptProvenance event leaves the message and the streaming flag unchanged", () => {
     const provenance = {
-      schemaVersion: "honua.studio-ai.transcript.v1" as const,
+      schemaVersion: "honua.studio-ai.transcript.v2" as const,
       canonicalization: "honua-canonical-json-v1" as const,
       digestAlgorithm: "sha-256" as const,
-      signatureAlgorithm: "Ed25519" as const,
+      signatureAlgorithm: "ML-DSA-65" as const,
       keyId: "k1",
       canonicalTranscript: "e30=",
       transcriptDigest: "d1",

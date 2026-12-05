@@ -6,8 +6,9 @@ scorecard hash, SSE hash, request and public signing manifest. It contains no
 authorization headers, bearer credentials or private signing keys.
 
 The `.json.raw` suffix preserves archival bytes from formatter rewrites. Tests
-parse these files directly, verify the SSE digest and use the real SDK transport
-and signature verifier. Verification time is explicitly the signed issue time
+parse these files directly, verify the SSE digest and use the SDK transport.
+The tests sign the recorded transcript fields with an ephemeral ML-DSA-65 fixture
+key before passing them to the current SDK signature verifier. Verification time is explicitly the signed issue time
 plus one second, because this is a historical replay regression. An expired-time
 negative remains mandatory. Passing these tests is not a fresh model run, a
 corpus score change, or NativeAOT/release qualification.

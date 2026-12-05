@@ -255,7 +255,7 @@ transcripts. Hosts can call
 `app.configureAgentTranscriptVerification(binding, trustedSigningManifest)` to
 configure the SDK verifier, or inject their own verifier via `agentCertification`.
 The manifest must come from the host's authenticated, trusted server identity.
-The preview mock signs with an ephemeral fixture-only Ed25519 key; it is never a
+The preview mock signs with an ephemeral fixture-only ML-DSA-65 key; it is never a
 production trust source or proof of a hosted model.
 
 
