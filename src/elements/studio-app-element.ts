@@ -4,13 +4,13 @@
  * this element only uses the public properties and events any embedder could use. Behaviour lives in the
  * controllers `StudioEditorRoot` assembles; this class is the public facade and the element lifecycle.
  */
-import type { HonuaAgentToolDefinitionLike, HonuaAiMapKit } from "@honua/sdk-js/agent-tools";
+import type { HonuaAgentToolDefinitionLike, HonuaAiMapKit } from "@honua/studio-agent-sdk/agent-tools";
 import {
   InMemoryStudioAiReplayStore,
   type StudioAiTranscriptCertification,
   type StudioAiTranscriptSigningManifest,
   StudioAiTranscriptVerifier,
-} from "@honua/sdk-js/studio-agent";
+} from "@honua/studio-agent-sdk/agent-tools";
 import { historyShortcutAction } from "../app/composition-editor.js";
 import type { DesignRelationship } from "../app/design-inspector-host.js";
 import type { EditorStyleProviderOptions } from "../app/editor-authority.js";

@@ -37,7 +37,7 @@
  *
  * ## What `StudioAgentSession` supersedes here
  *
- * `@honua/sdk-js/studio-agent` now ships `createStudioAgentSession`, and the
+ * `@honua/studio-agent-sdk/agent-tools` now ships `createStudioAgentSession`, and the
  * pin carries it. It is the retirement target for this
  * module and for `elements/studio-chat-element.ts`'s turn loop, but it is
  * #40's work, not #30's — wiring it changes behavior (it is what finally

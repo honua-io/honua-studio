@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { McpClient as SdkMcpClient, type StudioAgentSessionOptions } from "@honua/sdk-js/studio-agent";
+import { McpClient as SdkMcpClient, type StudioAgentSessionOptions } from "@honua/studio-agent-sdk/agent-tools";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createActivityLog } from "../../src/chat/activity-log.js";
@@ -58,10 +58,10 @@ const certification: StudioAiTranscriptCertification = {
 
 function signedTranscript(round: number): StudioAiSignedTranscript {
   return {
-    schemaVersion: "honua.studio-ai.transcript.v1",
+    schemaVersion: "honua.studio-ai.transcript.v2",
     canonicalization: "honua-canonical-json-v1",
     digestAlgorithm: "sha-256",
-    signatureAlgorithm: "Ed25519",
+    signatureAlgorithm: "ML-DSA-65",
     keyId: "studio-ai-test",
     canonicalTranscript: btoa(`{"round":${round}}`),
     transcriptDigest: `digest-${round}`,

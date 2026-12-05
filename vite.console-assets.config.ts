@@ -18,9 +18,11 @@ type CombinedPublicSdkReceipt = PublicPackageReceipt & {
 };
 
 const PINNED_SDK_VERSION = "0.5.2";
+const AGENT_SDK = "@honua/studio-agent-sdk";
+const SDK_PACKAGE = "@honua/sdk-js";
 const lockPackages = JSON.parse(readFileSync(resolve("package-lock.json"), "utf8")).packages as Record<
   string,
-  { version?: string; integrity?: string; resolved?: string }
+  { dependencies?: Record<string, string>; name?: string; version?: string; integrity?: string; resolved?: string }
 >;
 
 // Verify each installed public Honua package against its registry archive and lockfile.
@@ -31,32 +33,49 @@ if (createHash("sha256").update(sdkReceiptBytes).digest("hex") !== sdkReceiptSha
   throw new Error("The public SDK receipt changed without explicit qualification.");
 const sdkReceipt = JSON.parse(sdkReceiptBytes.toString("utf8")) as CombinedPublicSdkReceipt;
 
-function verifyPublicPackage(packageName: string, receipt: PublicPackageReceipt | undefined): PublicPackageReceipt {
-  const installed = JSON.parse(readFileSync(resolve(`node_modules/${packageName}/package.json`), "utf8")) as {
+function verifyPublicPackage(
+  installName: string,
+  receipt: PublicPackageReceipt | undefined,
+  packageName = installName,
+  version = PINNED_SDK_VERSION,
+): PublicPackageReceipt {
+  if (!receipt) throw new Error(`Release and qualify ${installName} before building Console assets.`);
+  const installed = JSON.parse(readFileSync(resolve(`node_modules/${installName}/package.json`), "utf8")) as {
     name?: string;
     version?: string;
   };
-  const locked = lockPackages[`node_modules/${packageName}`];
+  const locked = lockPackages[`node_modules/${installName}`];
   if (
-    !receipt ||
     receipt.name !== packageName ||
-    receipt.version !== PINNED_SDK_VERSION ||
+    receipt.version !== version ||
     receipt.registry !== "https://registry.npmjs.org" ||
     installed.name !== receipt.name ||
     installed.version !== receipt.version ||
+    (installName !== packageName && locked?.name !== packageName) ||
     locked?.version !== receipt.version ||
     locked?.integrity !== receipt.integrity ||
     locked?.resolved !== receipt.tarball
   )
-    throw new Error(`The installed ${packageName} and lockfile must identify the verified public registry package.`);
-  verifySdkPayload(resolve(`node_modules/${packageName}`), receipt);
+    throw new Error(`The installed ${installName} and lockfile must identify the verified public registry package.`);
+  verifySdkPayload(resolve(`node_modules/${installName}`), receipt);
   return receipt;
 }
 
-verifyPublicPackage("@honua/sdk-js", sdkReceipt);
-const verifiedCompanions = ["@honua/app-platform", "@honua/sdk"].map((name) =>
-  verifyPublicPackage(name, sdkReceipt.companionPackages?.[name]),
+const agentVersion = lockPackages[""]?.dependencies?.[AGENT_SDK]?.match(/^npm:@honua\/sdk-js@(\d+\.\d+\.\d+)$/)?.[1];
+if (!agentVersion)
+  throw new Error(`Pin the published ${SDK_PACKAGE} candidate as ${AGENT_SDK} before building Console assets.`);
+const agentReceipt = verifyPublicPackage(
+  AGENT_SDK,
+  sdkReceipt.companionPackages?.[AGENT_SDK],
+  SDK_PACKAGE,
+  agentVersion,
 );
+const verifiedCompanions = [
+  verifyPublicPackage(SDK_PACKAGE, sdkReceipt),
+  ...["@honua/app-platform", "@honua/sdk"].map((name) =>
+    verifyPublicPackage(name, sdkReceipt.companionPackages?.[name]),
+  ),
+];
 
 export default defineConfig({
   // Resolve worker and other emitted assets from their module, so the same
@@ -116,10 +135,11 @@ export default defineConfig({
               releaseQualified: false,
               kind: "npm-registry",
               integrationQualification: "pending-installed-workspace-journey",
-              ...sdkReceipt,
+              ...agentReceipt,
+              installName: AGENT_SDK,
               receiptSha256: sdkReceiptSha256,
-              tarballSha256: sdkReceipt.artifactSha256,
-              sessionSha256: sdkReceipt.files["dist/src/studio-agent/session.js"],
+              tarballSha256: agentReceipt.artifactSha256,
+              sessionSha256: agentReceipt.files["dist/src/studio-agent/session.js"],
               companionPackages: verifiedCompanions.map((receipt) => ({
                 name: receipt.name,
                 version: receipt.version,

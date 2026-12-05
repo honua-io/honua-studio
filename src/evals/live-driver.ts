@@ -5,7 +5,7 @@ import {
   type StudioAgentSession,
   type StudioAgentSessionOptions,
   createStudioAgentSession,
-} from "@honua/sdk-js/studio-agent";
+} from "@honua/studio-agent-sdk/agent-tools";
 import type { StudioAiChatEvent } from "../chat/ai-contract.js";
 import { compositionAuthoringError, compositionAuthoringGuidance } from "../mcp/composition-authoring-contract.js";
 import type { EvalToolResult, EvalTurnContext, EvalTurnDriver } from "./driver.js";
