@@ -268,20 +268,12 @@ for the exact public `@honua/sdk-js` release that adds ML-DSA-65 verification.
 
 ### Testing the transcript SDK candidate
 
-From a checkout of the candidate SDK source in a sibling `honua-sdk-js`
-directory, build and pack the npm package:
+Source CI and local development can use the SDK built from the same pinned public
+source commit. The candidate is installed into `node_modules` for this checkout.
 
 ```sh
-candidate_dir="$(mktemp -d)"
-(
-  cd ../honua-sdk-js
-  npm ci
-  npm run build
-  npm pack --ignore-scripts --pack-destination "$candidate_dir"
-)
 npm ci
-mkdir -p node_modules/@honua/studio-agent-sdk
-tar -xzf "$candidate_dir"/honua-sdk-js-*.tgz --strip-components=1 -C node_modules/@honua/studio-agent-sdk
+bash scripts/install-transcript-sdk-candidate.sh
 npm run typecheck
 npm test
 npm run build
