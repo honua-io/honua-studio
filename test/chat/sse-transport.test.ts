@@ -57,10 +57,10 @@ describe("chat/sse-transport", () => {
 
   it("decodes a transcript_provenance frame into a transcriptProvenance event carrying the signed transcript", async () => {
     const provenance = {
-      schemaVersion: "honua.studio-ai.transcript.v1",
+      schemaVersion: "honua.studio-ai.transcript.v2",
       canonicalization: "honua-canonical-json-v1",
       digestAlgorithm: "sha-256",
-      signatureAlgorithm: "Ed25519",
+      signatureAlgorithm: "ML-DSA-65",
       keyId: "studio-ai-1",
       canonicalTranscript: "e30=",
       transcriptDigest: "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",

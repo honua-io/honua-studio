@@ -261,20 +261,52 @@ conversation into its transcript projection without changing the SDK's model his
 it returns false while that bridge streams. The host owns the visible conversation.
 
 The Console bundle uses the public `@honua/sdk-js@0.5.2`, `@honua/app-platform@0.5.2`,
-and `@honua/sdk@0.5.2` packages. Install the locked dependency graph normally:
+and `@honua/sdk@0.5.2` packages for the existing map and application APIs. It
+uses `@honua/studio-agent-sdk/agent-tools` for Studio AI and verifies signed
+transcript version 2 through that entry point. The install name is an npm alias
+for the exact public `@honua/sdk-js` release that adds ML-DSA-65 verification.
+
+### Testing the transcript SDK candidate
+
+From a checkout of the candidate SDK source in a sibling `honua-sdk-js`
+directory, build and pack the npm package:
+
+```sh
+candidate_dir="$(mktemp -d)"
+(
+  cd ../honua-sdk-js
+  npm ci
+  npm run build
+  npm pack --ignore-scripts --pack-destination "$candidate_dir"
+)
+npm ci
+mkdir -p node_modules/@honua/studio-agent-sdk
+tar -xzf "$candidate_dir"/honua-sdk-js-*.tgz --strip-components=1 -C node_modules/@honua/studio-agent-sdk
+npm run typecheck
+npm test
+npm run build
+```
+
+Once the version 2 verifier is published, pin the public artifact with
+`npm install --save-exact "@honua/studio-agent-sdk@npm:@honua/sdk-js@${studio_agent_version}"`
+using the published version for `studio_agent_version`. Add a receipt under
+`companionPackages["@honua/studio-agent-sdk"]` in
+`scripts/sdk-public-receipt.json` using the release source commit, registry
+URL, integrity, archive digest, and file digests from the verified npm archive.
+Update the receipt digest in `vite.console-assets.config.ts` when qualifying that
+package. Build the pinned Maputnik assets as described in the editor setup and
+run the production checks against the committed lockfile:
 
 ```sh
 npm ci
 npm run build:console-assets
 ```
 
-Build the pinned Maputnik assets first as described in the editor setup. The
-build checks every installed package file against `scripts/sdk-public-receipt.json`
-(including its `@honua/app-platform` and `@honua/sdk` companion package entries),
-and checks each package's version, tarball URL and registry integrity against the lockfile.
-The receipt identifies release source `df8c6bbb3c1fb4ea228721f3e7446a975187c73d`;
-`SDK-PROVENANCE.json` and license notices travel with the bundle. Registry package
-verification does not establish installed workflow or cloud qualification.
+The Console build verifies installed package bytes against the reviewed receipt
+and checks the version, tarball URL, and registry integrity against the lockfile.
+`SDK-PROVENANCE.json` identifies the SDK release that supplies the transcript
+verifier and includes the other packages as companions. License notices travel
+with the bundle.
 
 The Console entry exports `DatasetImportTaskClient`, `DatasetImportUploadClient`,
 `DatasetImportSubmissionClient`, and `hashDatasetImportFile`. Console supplies

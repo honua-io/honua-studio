@@ -3,11 +3,13 @@ import type {
   StudioAiChatRequest,
   StudioAiSignedTranscript,
   StudioAiTranscriptSigningManifest,
-} from "@honua/sdk-js/studio-agent";
-export declare function createFixtureTranscriptSigner(): {
+} from "@honua/studio-agent-sdk/agent-tools";
+
+export function createFixtureTranscriptSigner(): {
   manifest: StudioAiTranscriptSigningManifest;
+  signFields(fields: Record<string, unknown>): StudioAiSignedTranscript;
   sign(
     request: StudioAiChatRequest,
-    events: readonly StudioAiChatEvent[],
-  ): { type: "transcriptProvenance"; provenance: StudioAiSignedTranscript };
+    events: StudioAiChatEvent[],
+  ): StudioAiChatEvent & { provenance: StudioAiSignedTranscript };
 };

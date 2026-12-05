@@ -2,7 +2,7 @@ import {
   InMemoryStudioAiReplayStore,
   type StudioAiTranscriptSigningManifest,
   StudioAiTranscriptVerifier,
-} from "@honua/sdk-js/studio-agent";
+} from "@honua/studio-agent-sdk/agent-tools";
 import { canonicalCompositionJson, createEmptyCompositionState } from "../composition/model.js";
 import { applyCompositionCommands } from "../composition/reducer.js";
 import { McpClient } from "../mcp/client.js";

@@ -1,5 +1,9 @@
-import type { HonuaAgentToolDefinitionLike, HonuaAgentToolResult, HonuaAiMapKit } from "@honua/sdk-js/agent-tools";
-import type { StudioAgentSession } from "@honua/sdk-js/studio-agent";
+import type {
+  HonuaAgentToolDefinitionLike,
+  HonuaAgentToolResult,
+  HonuaAiMapKit,
+} from "@honua/studio-agent-sdk/agent-tools";
+import type { StudioAgentSession } from "@honua/studio-agent-sdk/agent-tools";
 import type { AuthSession } from "../auth/index.js";
 import {
   clearShareProposal,

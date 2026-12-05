@@ -3,7 +3,7 @@ import {
   type StudioAgentSessionEvent,
   type StudioAgentSessionOptions,
   createStudioAgentSession,
-} from "@honua/sdk-js/studio-agent";
+} from "@honua/studio-agent-sdk/agent-tools";
 
 export const editorAgentFeatures = Object.freeze({ toolApproval: true, visualStyleScopes: true });
 
