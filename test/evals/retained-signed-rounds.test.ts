@@ -6,7 +6,7 @@ import {
   type StudioAiChatEvent,
   type StudioAiChatRequest,
   StudioAiTranscriptVerifier,
-} from "@honua/sdk-js/studio-agent";
+} from "@honua/studio-agent-sdk/agent-tools";
 import { describe, expect, it } from "vitest";
 import { createFixtureTranscriptSigner } from "../../scripts/lib/fixture-transcript-signer.mjs";
 import { VerifiedRoundTransport } from "../../src/evals/verified-round-transport.js";

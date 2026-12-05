@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const attachedAgentOptions = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
-vi.mock("@honua/sdk-js/studio-agent", async (importOriginal) => {
-  const original = await importOriginal<typeof import("@honua/sdk-js/studio-agent")>();
+vi.mock("@honua/studio-agent-sdk/agent-tools", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@honua/studio-agent-sdk/agent-tools")>();
   return {
     ...original,
     createStudioAgentSession: (options: Record<string, unknown>) => {

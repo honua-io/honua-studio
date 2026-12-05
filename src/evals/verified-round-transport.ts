@@ -3,7 +3,7 @@ import type {
   StudioAiChatEvent,
   StudioAiChatRequest,
   StudioAiTranscriptVerifierLike,
-} from "@honua/sdk-js/studio-agent";
+} from "@honua/studio-agent-sdk/agent-tools";
 
 /** The diagnostic requires signed terminal text too; SDK 0.2.2 verifies action rounds itself. */
 export class VerifiedRoundTransport implements ChatTransport {

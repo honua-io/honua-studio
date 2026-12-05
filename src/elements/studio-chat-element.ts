@@ -18,7 +18,7 @@ import {
   type StudioAgentSessionEvent,
   type StudioAgentSessionOptions,
   createStudioAgentSession,
-} from "@honua/sdk-js/studio-agent";
+} from "@honua/studio-agent-sdk/agent-tools";
 import type { EditorAgentSessionAdapter, EditorConversationMessage } from "../editor-agent.js";
 
 import {
@@ -66,7 +66,7 @@ export interface StudioAgentTranscriptVerification {
   readonly transcriptDigest?: string;
 }
 
-/** The SDK's `StudioAiTranscriptVerifierLike`; `StudioAiTranscriptVerifier` from `@honua/sdk-js/studio-agent` satisfies it. */
+/** The SDK's `StudioAiTranscriptVerifierLike`; `StudioAiTranscriptVerifier` from `@honua/studio-agent-sdk/agent-tools` satisfies it. */
 export interface StudioAgentTranscriptVerifier {
   verify(
     provenance: StudioAiSignedTranscript,

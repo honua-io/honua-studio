@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { McpClient as SdkMcpClient, type StudioAgentSessionOptions } from "@honua/sdk-js/studio-agent";
+import { McpClient as SdkMcpClient, type StudioAgentSessionOptions } from "@honua/studio-agent-sdk/agent-tools";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createActivityLog } from "../../src/chat/activity-log.js";

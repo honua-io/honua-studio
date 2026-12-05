@@ -2,7 +2,7 @@ import {
   InMemoryStudioAiReplayStore,
   StudioAiTranscriptVerifier,
   createStudioAgentSession,
-} from "@honua/sdk-js/studio-agent";
+} from "@honua/studio-agent-sdk/agent-tools";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { mintFixtureAccessToken, startMockServer } from "../../mock-server.mjs";

@@ -44,7 +44,7 @@ import {
   type HonuaAiMapKit,
   type HonuaAiMapKitPolicy,
   createHonuaAiMapKit,
-} from "@honua/sdk-js/agent-tools";
+} from "@honua/studio-agent-sdk/agent-tools";
 
 import type { CompositionController } from "../composition/controller.js";
 import type { CompositionTarget, CompositionView } from "../composition/model.js";

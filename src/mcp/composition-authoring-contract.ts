@@ -1,4 +1,4 @@
-import { McpClient, type McpToolsCallResult } from "@honua/sdk-js/studio-agent";
+import { McpClient, type McpToolsCallResult } from "@honua/studio-agent-sdk/agent-tools";
 import { validateCompositionCommand } from "../composition/commands.js";
 import { COMPOSITION_CONTROL_KINDS, COMPOSITION_WIDGET_KINDS } from "../composition/model.js";
 import { readControlConfig } from "../controls/control-config.js";

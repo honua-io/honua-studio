@@ -5,7 +5,7 @@ export { EXPLORE_DATASET_RECIPE } from "./recipes/explore-dataset.js";
 export type { ExploreDatasetInput, ExploreDatasetMetadata } from "./recipes/explore-dataset.js";
 export { createEditorAgentSession, editorAgentFeatures } from "./editor-agent.js";
 
-export { StudioAiTranscriptVerifier, InMemoryStudioAiReplayStore } from "@honua/sdk-js/studio-agent";
+export { StudioAiTranscriptVerifier, InMemoryStudioAiReplayStore } from "@honua/studio-agent-sdk/agent-tools";
 
 export {
   DatasetImportTaskClient,
