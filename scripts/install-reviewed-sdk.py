@@ -11,7 +11,7 @@ import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
 
-RECEIPT_SHA256 = "4600a7db34cdf55b859786602e9a7757063eb4fb15066b690de73d667e3d4e33"
+RECEIPT_SHA256 = "2e105e684b204ed7b7d406064ae3e72524badc4404fc3d749640a9643cf23345"
 MAX_FILE = 64 * 1024 * 1024
 MAX_TOTAL = 256 * 1024 * 1024
 
