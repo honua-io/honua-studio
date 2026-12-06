@@ -731,17 +731,14 @@ export class HonuaStudioControlBarElement extends HonuaStudioElementBase {
         if (!result.ok) {
           this.#options.set(cacheKey, { status: "done", options: [], reason: result.reason });
         } else {
-          const values = new Map<string, FilterSelectOption["value"]>();
+          const values = new Set<FilterSelectOption["value"]>();
           for (const row of result.rows) {
             const value = row.properties[field];
-            const listable = typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
-            if (listable && !values.has(String(value))) values.set(String(value), value);
+            if (typeof value === "string" || (typeof value === "number" && Number.isFinite(value))) values.add(value);
           }
           this.#options.set(cacheKey, {
             status: "done",
-            options: [...values.entries()]
-              .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
-              .map(([, value]) => value),
+            options: [...values].sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true })),
             ...(result.truncated
               ? { reason: "Options derived from a bounded page of features — a value beyond it will not be listed." }
               : {}),

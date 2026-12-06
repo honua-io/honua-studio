@@ -34,25 +34,6 @@ function isComparable(value: unknown): value is string | number | boolean {
   return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
 }
 
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-const DAY_MS = 86_400_000;
-
-function followingIsoDay(day: string): string | undefined {
-  const start = Date.parse(`${day}T00:00:00Z`);
-  return Number.isFinite(start) ? new Date(start + DAY_MS).toISOString().slice(0, 10) : undefined;
-}
-
-/**
- * A `YYYY-MM-DD` bound names a whole day, while feature dates are full ISO timestamps
- * that sort after their own day. "On or before" and "after" therefore compare
- * against the start of the following day.
- */
-function dayAwareComparison(operator: "<=" | ">", property: readonly unknown[], bound: unknown): MaplibreFilter {
-  const nextDay = typeof bound === "string" && ISO_DAY.test(bound) ? followingIsoDay(bound) : undefined;
-  if (!nextDay) return [operator, property, bound];
-  return [operator === "<=" ? "<" : ">=", property, nextDay];
-}
-
 /**
  * One clause -> one expression. Returns `undefined` when the clause cannot be
  * expressed (a value of the wrong shape for the operator, or an operator with
@@ -62,12 +43,11 @@ export function clauseToMaplibreFilter(clause: FilterClause | undefined): Maplib
   if (!clause || !clause.field) return undefined;
   const property = get(clause.field);
   switch (clause.operator) {
-    case "<=":
-    case ">":
-      return isComparable(clause.value) ? dayAwareComparison(clause.operator, property, clause.value) : undefined;
     case "=":
     case "!=":
     case "<":
+    case "<=":
+    case ">":
     case ">=":
       return isComparable(clause.value)
         ? [clause.operator === "=" ? "==" : clause.operator, property, clause.value]
@@ -89,7 +69,7 @@ export function clauseToMaplibreFilter(clause: FilterClause | undefined): Maplib
       // numeric epochs and mixed representations must never be coerced together.
       const textual = typeof low === "string" && typeof high === "string";
       if (!numeric && !textual) return undefined;
-      return ["all", [">=", property, low], dayAwareComparison("<=", property, high)];
+      return ["all", [">=", property, low], ["<=", property, high]];
     }
     case "like": {
       // MapLibre has no LIKE. A `%term%` pattern is a substring test, which

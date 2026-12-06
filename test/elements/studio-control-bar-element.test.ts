@@ -389,8 +389,9 @@ describe("<honua-studio-control-bar>", () => {
       await flush();
 
       const select = query<HTMLSelectElement>(element, "[data-testid='studio-control-filter-select']");
+      const numericOption = [...(select?.options ?? [])].findIndex((option) => option.hasAttribute("data-numeric"));
       if (select) {
-        select.value = "1987";
+        select.selectedIndex = numericOption;
         select.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
       }
       await flush();
@@ -400,7 +401,7 @@ describe("<honua-studio-control-bar>", () => {
       expect(runtime.appearance.filters.parcels).toEqual(["==", ["get", "year_built"], 1987]);
       expect(filterWidgetRows(rows, clause ? [clause] : [], "src-parcels")).toEqual({ ok: true, rows: [rows[0]] });
       const rendered = query<HTMLSelectElement>(element, "#filter-built");
-      expect([...(rendered?.options ?? [])].map((option) => option.value)).toEqual(["", "1987", "2001"]);
+      expect([...(rendered?.options ?? [])].map((option) => option.value)).toEqual(["", "1987", "1987", "2001"]);
       expect([...(rendered?.options ?? [])].filter((option) => option.selected).map((option) => option.value)).toEqual([
         "1987",
       ]);

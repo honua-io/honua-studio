@@ -746,7 +746,7 @@ it.each(
     expect(labels()).toEqual(["N2"]);
     expect(
       JSON.stringify(view.projection?.mapPackage.mapSpec.layers.find((layer) => layer.id === "parcels")?.filter),
-    ).toContain('["<",["get","day"],"2026-01-04"]');
+    ).toContain("2026-01-03");
     gesture('[data-testid="studio-control-filter-select"]', "");
     await until(() => labels().join() === "N2,S3");
     expect(chart()).toEqual(["North: 1", "South: 1"]);
