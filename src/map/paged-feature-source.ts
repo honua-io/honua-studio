@@ -128,16 +128,19 @@ function isoDateProperties(
   features: ReadonlyArray<{ readonly properties: Record<string, unknown> }>,
   dateFields: readonly string[],
 ): void {
-  if (dateFields.length === 0) return;
-  for (const feature of features) {
-    for (const field of dateFields) {
-      const value = feature.properties[field];
-      if (typeof value === "number" && Number.isFinite(value)) {
-        const date = new Date(value);
-        if (!Number.isNaN(date.getTime())) feature.properties[field] = date.toISOString();
-      }
-    }
+  for (const feature of features) isoDateFields(feature.properties, dateFields);
+}
+
+function isoDateFields(properties: Record<string, unknown>, dateFields: readonly string[]): void {
+  for (const field of dateFields) {
+    if (Object.hasOwn(properties, field)) properties[field] = isoFromEpoch(properties[field]);
   }
+}
+
+function isoFromEpoch(value: unknown): unknown {
+  if (typeof value !== "number" || !Number.isFinite(value)) return value;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toISOString();
 }
 
 function dateFieldNames(fields: unknown): readonly string[] {
