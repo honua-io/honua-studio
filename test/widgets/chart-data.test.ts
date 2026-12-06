@@ -118,6 +118,25 @@ describe("widgets/chart-data", () => {
     expect(series.points.reduce((sum, point) => sum + point.value, 0)).toBe(40);
   });
 
+  it("re-aggregates the 'Other' tail with the chart's own op instead of summing group results", () => {
+    const head = Array.from({ length: 23 }, (_, index) =>
+      Array.from({ length: 5 }, () => ({ hood: `n${index}`, price: 100 })),
+    ).flat();
+    const tail = [1, 2, 3].map((price) => ({ hood: "A", price })).concat({ hood: "B", price: 10 });
+    const rows = [...head, ...tail];
+    const expected = { count: 4, sum: 16, mean: 4, min: 1, max: 10, median: 2.5 };
+    for (const [fn, value] of Object.entries(expected)) {
+      const series = chartSeriesFromSpec(specFor({ groupBy: "hood", measure: { fn, field: "price" } }, rows), rows);
+      expect(series.points.at(-1)).toEqual({ label: "Other (2)", value, order: "\uffff" });
+    }
+  });
+
+  it("aggregates row sets too large to spread into Math.min", () => {
+    const rows = Array.from({ length: 200_000 }, (_, index) => ({ kind: "all", v: index }));
+    const series = chartSeriesFromSpec(specFor({ groupBy: "kind", measure: { fn: "min", field: "v" } }, rows), rows);
+    expect(series.points[0]?.value).toBe(0);
+  });
+
   it("returns an empty series (not a throw) for no rows", () => {
     const series = chartSeriesFromSpec(specFor({ groupBy: "district" }, []), []);
     expect(series.points).toEqual([]);

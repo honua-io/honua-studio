@@ -154,9 +154,9 @@ export interface BookmarksControlConfig {
   readonly bookmarks: readonly BookmarkEntry[];
 }
 
-/** One option a `filterSelect` offers. */
+/** One option a `filterSelect` offers. The value keeps the field's type, so a numeric field filters by number. */
 export interface FilterSelectOption {
-  readonly value: string;
+  readonly value: string | number;
   readonly label: string;
 }
 
@@ -491,13 +491,13 @@ function readSelectOptions(config: Record<string, unknown>): readonly FilterSele
   const options: FilterSelectOption[] = [];
   for (const entry of raw) {
     if (typeof entry === "string" || typeof entry === "number") {
-      options.push({ value: String(entry), label: String(entry) });
+      options.push({ value: entry, label: String(entry) });
       continue;
     }
     if (!isPlainObject(entry)) continue;
     const value = entry.value ?? entry.id ?? entry.key;
     if (typeof value !== "string" && typeof value !== "number") continue;
-    options.push({ value: String(value), label: readString(entry, "label", "title", "name") ?? String(value) });
+    options.push({ value, label: readString(entry, "label", "title", "name") ?? String(value) });
   }
   return options;
 }

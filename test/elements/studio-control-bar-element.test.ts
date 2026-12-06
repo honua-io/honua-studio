@@ -18,6 +18,7 @@ import type {
 } from "../../src/elements/studio-control-bar-element.js";
 import type { HonuaStudioControlChangeDetail } from "../../src/elements/types.js";
 import { StudioInteractionRuntime } from "../../src/interactions/studio-interactions.js";
+import { filterWidgetRows } from "../../src/widgets/filter-rows.js";
 import type { WidgetDataLoader } from "../../src/widgets/widget-data.js";
 
 registerAllStudioElements();
@@ -368,6 +369,42 @@ describe("<honua-studio-control-bar>", () => {
       ];
       expect(options.map((option) => option.value)).toEqual(["", "B-2", "R-5"]);
       expect(loader).toHaveBeenCalledTimes(1);
+      runtime.dispose();
+    });
+
+    it("publishes a numeric field's pick as a number, so widget rows and the map still match", async () => {
+      const controller = controllerWithParcels();
+      controller.apply({
+        name: "addControl",
+        control: { id: "built", kind: "filterSelect", sourceId: "src-parcels", config: { field: "year_built" } },
+      });
+      const rows = [
+        { featureId: 1, properties: { year_built: 1987 } },
+        { featureId: 2, properties: { year_built: 2001 } },
+        { featureId: 3, properties: { year_built: "1987" } },
+      ];
+      const loader: WidgetDataLoader = async () => ({ ok: true as const, truncated: false, rows });
+      const runtime = new StudioInteractionRuntime({ controller });
+      const element = mount(controller, { runtime, loader });
+      await flush();
+
+      const select = query<HTMLSelectElement>(element, "[data-testid='studio-control-filter-select']");
+      const numericOption = [...(select?.options ?? [])].findIndex((option) => option.hasAttribute("data-numeric"));
+      if (select) {
+        select.selectedIndex = numericOption;
+        select.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+      }
+      await flush();
+
+      const clause = runtime.clauseFor("built");
+      expect(clause).toEqual({ field: "year_built", operator: "=", value: 1987 });
+      expect(runtime.appearance.filters.parcels).toEqual(["==", ["get", "year_built"], 1987]);
+      expect(filterWidgetRows(rows, clause ? [clause] : [], "src-parcels")).toEqual({ ok: true, rows: [rows[0]] });
+      const rendered = query<HTMLSelectElement>(element, "#filter-built");
+      expect([...(rendered?.options ?? [])].map((option) => option.value)).toEqual(["", "1987", "1987", "2001"]);
+      expect([...(rendered?.options ?? [])].filter((option) => option.selected).map((option) => option.value)).toEqual([
+        "1987",
+      ]);
       runtime.dispose();
     });
 
