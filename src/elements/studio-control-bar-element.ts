@@ -51,6 +51,7 @@ import {
   CONTROL_KIND_LABELS,
   type CompositionControlConfig,
   type ControlStatus,
+  type FilterSelectOption,
   describeControl,
 } from "../controls/control-config.js";
 import {
@@ -107,7 +108,7 @@ interface MeasureState {
 
 type OptionsState =
   | { readonly status: "loading" }
-  | { readonly status: "done"; readonly options: readonly string[]; readonly reason?: string };
+  | { readonly status: "done"; readonly options: readonly FilterSelectOption["value"][]; readonly reason?: string };
 
 const EMPTY_MEASURE: MeasureState = { active: false, points: [] };
 
@@ -542,7 +543,7 @@ export class HonuaStudioControlBarElement extends HonuaStudioElementBase {
     control: CompositionControl,
     config: {
       field: string;
-      options: readonly { value: string; label: string }[];
+      options: readonly FilterSelectOption[];
       multiple: boolean;
       includeAllOption: boolean;
     },
@@ -555,7 +556,7 @@ export class HonuaStudioControlBarElement extends HonuaStudioElementBase {
       const derived = this.#deriveOptions(control, config.field);
       if (derived.status === "loading") return { html: "", status: `Reading ${control.sourceId} values…` };
       if (derived.reason) status = derived.reason;
-      options = derived.options.map((value) => ({ value, label: value }));
+      options = derived.options.map((value) => ({ value, label: String(value) }));
     }
     if (options.length === 0) {
       return {
@@ -576,7 +577,7 @@ export class HonuaStudioControlBarElement extends HonuaStudioElementBase {
             ${options
               .map(
                 (option) =>
-                  `<option value="${escapeHtml(option.value)}"${option.value === current ? " selected" : ""}>${escapeHtml(option.label)}</option>`,
+                  `<option value="${escapeHtml(String(option.value))}"${typeof option.value === "number" ? ' data-numeric=""' : ""}${String(option.value) === current ? " selected" : ""}>${escapeHtml(option.label)}</option>`,
               )
               .join("")}
           </select>
@@ -679,7 +680,7 @@ export class HonuaStudioControlBarElement extends HonuaStudioElementBase {
   #deriveOptions(
     control: CompositionControl,
     field: string,
-  ): { status: "loading" } | { status: "done"; options: readonly string[]; reason?: string } {
+  ): { status: "loading" } | { status: "done"; options: readonly FilterSelectOption["value"][]; reason?: string } {
     const sourceId = control.sourceId;
     if (!sourceId) {
       return {
@@ -730,14 +731,14 @@ export class HonuaStudioControlBarElement extends HonuaStudioElementBase {
         if (!result.ok) {
           this.#options.set(cacheKey, { status: "done", options: [], reason: result.reason });
         } else {
-          const values = new Set<string>();
+          const values = new Set<FilterSelectOption["value"]>();
           for (const row of result.rows) {
             const value = row.properties[field];
-            if (typeof value === "string" || typeof value === "number") values.add(String(value));
+            if (typeof value === "string" || (typeof value === "number" && Number.isFinite(value))) values.add(value);
           }
           this.#options.set(cacheKey, {
             status: "done",
-            options: [...values].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+            options: [...values].sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true })),
             ...(result.truncated
               ? { reason: "Options derived from a bounded page of features — a value beyond it will not be listed." }
               : {}),
@@ -848,7 +849,7 @@ export class HonuaStudioControlBarElement extends HonuaStudioElementBase {
       case "filter-select": {
         const field = fieldOf(control);
         if (!field) return;
-        const value = input.value;
+        const value = selectedOptionValue(input as HTMLSelectElement);
         runtime.publishControlChange(controlId, value === "" ? undefined : { field, operator: "=", value });
         this.#announce(control, value === "" ? undefined : value);
         return;
@@ -1012,6 +1013,12 @@ function fieldOf(control: CompositionControl): string | undefined {
     if (typeof value === "string" && value.length > 0) return value;
   }
   return undefined;
+}
+
+/** The chosen option's value, read back as a number when the option was rendered from a numeric value. */
+function selectedOptionValue(select: HTMLSelectElement): FilterSelectOption["value"] {
+  const option = select.options[select.selectedIndex];
+  return option?.hasAttribute("data-numeric") ? Number(select.value) : select.value;
 }
 
 function operatorOf(control: CompositionControl): ">=" | "<=" | "=" {

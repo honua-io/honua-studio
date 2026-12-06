@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
+import { clauseToMaplibreFilter } from "../../src/interactions/filter-expression.js";
 import { loadPagedFeatureSource } from "../../src/map/paged-feature-source.js";
+import { filterWidgetRows } from "../../src/widgets/filter-rows.js";
 
 it("uses the actual SDK adapter to page 2501 features and preserve their extent under a verified deployment", async () => {
   const target = new URL("https://host.test/honua/rest/services/roads/FeatureServer/0/query?f=geojson&where=1%3D1");
@@ -278,4 +280,29 @@ it("names the rate limit when the first page is refused", async () => {
       new AbortController().signal,
     ),
   ).rejects.toThrow("The server is limiting requests for this source; try again in 60 seconds.");
+});
+
+it("turns GeoServices epoch dates into the ISO strings the date filters compare against", async () => {
+  const dated = {
+    ...layerMetadata,
+    fields: [...layerMetadata.fields, { name: "sale_date", type: "esriFieldTypeDate" }],
+  };
+  const fetchImpl: typeof fetch = async (input) =>
+    Response.json(
+      new URL(String(input)).pathname.endsWith("/query")
+        ? { ...featurePage, features: [{ attributes: { id: 1, sale_date: 1704412800000 }, geometry: { x: 2, y: 3 } }] }
+        : dated,
+    );
+  const result = await loadPagedFeatureSource(
+    renewalTarget,
+    { sourceBaseUrl: "", documentUrl: "https://host.test/", getAuth: () => undefined, fetchImpl },
+    new AbortController().signal,
+  );
+  const features = result.features as { properties: Record<string, unknown> }[];
+  expect(features[0]!.properties).toEqual({ id: 1, sale_date: "2024-01-05T00:00:00.000Z" });
+  const clause = { field: "sale_date", operator: ">=", value: "2024-01-01" } as const;
+  const filter = clauseToMaplibreFilter(clause);
+  expect(filter).toEqual([">=", ["get", "sale_date"], "2024-01-01"]);
+  const rows = [{ featureId: 1, properties: features[0]!.properties }];
+  expect(filterWidgetRows(rows, [clause], "sales")).toEqual({ ok: true, rows });
 });

@@ -22,6 +22,7 @@ export async function loadPagedFeatureSource(
   let pages = 0;
   let incomplete = false;
   let metadataObserved = false;
+  let dateFields: readonly string[] = [];
   let rateLimit: { readonly retryAfter?: number } | undefined;
   const client = new HonuaClient({
     baseUrl: root,
@@ -63,6 +64,7 @@ export async function loadPagedFeatureSource(
               error?: { code?: unknown; retryAfterSeconds?: unknown };
               exceededTransferLimit?: boolean;
               features?: unknown[];
+              fields?: unknown;
             })
           : undefined;
         signal.throwIfAborted();
@@ -83,7 +85,10 @@ export async function loadPagedFeatureSource(
             incomplete =
               body.exceededTransferLimit === true ||
               (body.exceededTransferLimit === undefined && body.features?.length === 2000);
-          } else metadataObserved = true;
+          } else {
+            metadataObserved = true;
+            dateFields = dateFieldNames(body.fields);
+          }
         }
         return new Response(bytes.byteLength ? bytes : null, {
           status: response.status,
@@ -108,10 +113,38 @@ export async function loadPagedFeatureSource(
     throw rateLimit
       ? rateLimitError(rateLimit.retryAfter)
       : new Error("Authorized source metadata could not be loaded.");
+  isoDateProperties(source.data.features, dateFields);
   const featureCount = source.data.features.length;
   if (rateLimit) options.onIncomplete?.(rateLimitedNotice(featureCount, rateLimit.retryAfter));
   else if (pages >= MAX_PREVIEW_PAGES && incomplete) options.onIncomplete?.(pageLimitNotice(featureCount));
   return source.data as unknown as Record<string, unknown>;
+}
+
+/**
+ * GeoServices returns date fields as epoch milliseconds, while the date controls and
+ * GeoJSON widget reads compare RFC 3339 strings. Map features carry the same form.
+ */
+function isoDateProperties(
+  features: ReadonlyArray<{ readonly properties: Record<string, unknown> }>,
+  dateFields: readonly string[],
+): void {
+  if (dateFields.length === 0) return;
+  for (const feature of features) {
+    for (const field of dateFields) {
+      const value = feature.properties[field];
+      if (typeof value === "number" && Number.isFinite(value)) {
+        const date = new Date(value);
+        if (!Number.isNaN(date.getTime())) feature.properties[field] = date.toISOString();
+      }
+    }
+  }
+}
+
+function dateFieldNames(fields: unknown): readonly string[] {
+  if (!Array.isArray(fields)) return [];
+  return fields.flatMap((field: { name?: unknown; type?: unknown } | null) =>
+    field && typeof field.name === "string" && field.type === "esriFieldTypeDate" ? [field.name] : [],
+  );
 }
 
 /** An empty page ends SDK paging while keeping the pages already loaded. */

@@ -78,9 +78,9 @@ function aggregate(op: HonuaChartEncodingChannel["aggregate"], values: readonly 
     case "mean":
       return values.length === 0 ? 0 : values.reduce((total, value) => total + value, 0) / values.length;
     case "min":
-      return values.length === 0 ? 0 : Math.min(...values);
+      return values.length === 0 ? 0 : smallest(values);
     case "max":
-      return values.length === 0 ? 0 : Math.max(...values);
+      return values.length === 0 ? 0 : largest(values);
     case "median": {
       if (values.length === 0) return 0;
       const sorted = [...values].sort((a, b) => a - b);
@@ -90,6 +90,15 @@ function aggregate(op: HonuaChartEncodingChannel["aggregate"], values: readonly 
     default:
       return count;
   }
+}
+
+/** Reduces rather than spreading, so a large row set cannot overflow the call stack. */
+function smallest(values: readonly number[]): number {
+  return values.reduce((low, value) => (value < low ? value : low), Number.POSITIVE_INFINITY);
+}
+
+function largest(values: readonly number[]): number {
+  return values.reduce((high, value) => (value > high ? value : high), Number.NEGATIVE_INFINITY);
 }
 
 /** The channel carrying the category: `x` for bar/line, `color` for an arc (see `./chart-spec.ts`'s pie projection). */
@@ -157,8 +166,9 @@ function binnedSeries(
   }
   if (numbers.length === 0) return { points: [], categoryTitle, valueTitle, skippedRows };
 
-  const min = Math.min(...numbers.map((entry) => entry.bucketValue));
-  const max = Math.max(...numbers.map((entry) => entry.bucketValue));
+  const bucketValues = numbers.map((entry) => entry.bucketValue);
+  const min = smallest(bucketValues);
+  const max = largest(bucketValues);
   const width = max === min ? 1 : (max - min) / maxbins;
   const buckets = new Map<number, { values: number[]; count: number }>();
   for (const entry of numbers) {
@@ -213,10 +223,12 @@ function groupedSeries(
     groups.set(label, group);
   }
 
-  const points = [...groups.entries()].map(([label, group]) => ({
+  const points: GroupedPoint[] = [...groups.entries()].map(([label, group]) => ({
     label,
     value: aggregate(value?.aggregate, group.values, group.count),
     order: group.order,
+    values: group.values,
+    count: group.count,
   }));
 
   // Temporal axes read in time order; categorical ones read biggest-first,
@@ -225,19 +237,35 @@ function groupedSeries(
     temporal ? Number(a.order) - Number(b.order) : b.value - a.value || String(a.label).localeCompare(String(b.label)),
   );
 
-  return { points: boundCategories(points, temporal), categoryTitle, valueTitle, skippedRows };
+  const bounded = temporal ? points : boundCategories(points, value?.aggregate);
+  return {
+    points: bounded.map(({ label, value: magnitude, order }) => ({ label, value: magnitude, order })),
+    categoryTitle,
+    valueTitle,
+    skippedRows,
+  };
+}
+
+/** A grouped point that still carries its measured values, so a merged tail can be re-aggregated. */
+interface GroupedPoint extends ChartPoint {
+  readonly values: readonly number[];
+  readonly count: number;
 }
 
 /**
  * Folds a long categorical tail into one "Other" point. A chart with 900
  * bars is not a chart; a chart that silently shows only the first 24 is a
- * lie. "Other" is the honest third option, and temporal series are exempt
- * because collapsing time would be meaningless.
+ * lie. "Other" is the honest third option. Its value is the chart's own
+ * aggregate over every tail row, so a mean stays a mean.
  */
-function boundCategories(points: readonly ChartPoint[], temporal: boolean): readonly ChartPoint[] {
-  if (temporal || points.length <= MAX_CATEGORIES) return points;
+function boundCategories(
+  points: readonly GroupedPoint[],
+  op: HonuaChartEncodingChannel["aggregate"],
+): readonly ChartPoint[] {
+  if (points.length <= MAX_CATEGORIES) return points;
   const head = points.slice(0, MAX_CATEGORIES - 1);
   const tail = points.slice(MAX_CATEGORIES - 1);
-  const total = tail.reduce((sum, point) => sum + point.value, 0);
-  return [...head, { label: `Other (${tail.length})`, value: total, order: "￿" }];
+  const values = tail.flatMap((point) => point.values);
+  const count = tail.reduce((total, point) => total + point.count, 0);
+  return [...head, { label: `Other (${tail.length})`, value: aggregate(op, values, count), order: "\uffff" }];
 }

@@ -91,6 +91,19 @@ describe("controls/control-config", () => {
     if (!result.ok) expect(result.reason).toContain("config.field");
   });
 
+  it("keeps authored select option values typed", () => {
+    const result = readControlConfig(
+      control("filterSelect", {
+        config: { field: "year_built", options: [1987, "R-5", { value: 2001, label: "New" }] },
+      }),
+    );
+    expect(result.ok && result.config.kind === "filterSelect" && result.config.config.options).toEqual([
+      { value: 1987, label: "1987" },
+      { value: "R-5", label: "R-5" },
+      { value: 2001, label: "New" },
+    ]);
+  });
+
   it("reports a range filter whose domain is missing or inverted", () => {
     expect(readControlConfig(control("filterSlider", { config: { field: "n" } })).ok).toBe(false);
     expect(readControlConfig(control("filterSlider", { config: { field: "n", min: 10, max: 1 } })).ok).toBe(false);
