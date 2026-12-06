@@ -327,7 +327,7 @@ it("a complete date-range gesture uses emitted ISO dates for exact map, chart an
   expect(el.interactions!.appearance.filters.roads).toEqual([
     "all",
     [">=", ["get", "day"], "2026-01-01"],
-    ["<=", ["get", "day"], "2026-01-03"],
+    ["<", ["get", "day"], "2026-01-04"],
   ]);
   expect(rows[5].properties.day).toBe(1767312000000);
   gesture("from", "");

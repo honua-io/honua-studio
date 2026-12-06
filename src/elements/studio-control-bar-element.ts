@@ -566,7 +566,7 @@ export class HonuaStudioControlBarElement extends HonuaStudioElementBase {
           `Filter "${control.id}" has no options: config.options is empty and "${config.field}" appears on no feature of ${control.sourceId ?? "its source"}.`,
       };
     }
-    const current = String(runtime.clauseFor(control.id)?.value ?? "");
+    const current = runtime.clauseFor(control.id)?.value;
     return {
       html: `
         <div class="control-field">
@@ -577,7 +577,7 @@ export class HonuaStudioControlBarElement extends HonuaStudioElementBase {
             ${options
               .map(
                 (option) =>
-                  `<option value="${escapeHtml(String(option.value))}"${typeof option.value === "number" ? ' data-numeric=""' : ""}${String(option.value) === current ? " selected" : ""}>${escapeHtml(option.label)}</option>`,
+                  `<option value="${escapeHtml(String(option.value))}"${typeof option.value === "number" ? ' data-numeric=""' : ""}${option.value === current ? " selected" : ""}>${escapeHtml(option.label)}</option>`,
               )
               .join("")}
           </select>
@@ -731,14 +731,17 @@ export class HonuaStudioControlBarElement extends HonuaStudioElementBase {
         if (!result.ok) {
           this.#options.set(cacheKey, { status: "done", options: [], reason: result.reason });
         } else {
-          const values = new Set<FilterSelectOption["value"]>();
+          const values = new Map<string, FilterSelectOption["value"]>();
           for (const row of result.rows) {
             const value = row.properties[field];
-            if (typeof value === "string" || (typeof value === "number" && Number.isFinite(value))) values.add(value);
+            const listable = typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
+            if (listable && !values.has(String(value))) values.set(String(value), value);
           }
           this.#options.set(cacheKey, {
             status: "done",
-            options: [...values].sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true })),
+            options: [...values.entries()]
+              .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
+              .map(([, value]) => value),
             ...(result.truncated
               ? { reason: "Options derived from a bounded page of features — a value beyond it will not be listed." }
               : {}),
@@ -1015,7 +1018,6 @@ function fieldOf(control: CompositionControl): string | undefined {
   return undefined;
 }
 
-/** The chosen option's value, read back as a number when the option was rendered from a numeric value. */
 function selectedOptionValue(select: HTMLSelectElement): FilterSelectOption["value"] {
   const option = select.options[select.selectedIndex];
   return option?.hasAttribute("data-numeric") ? Number(select.value) : select.value;

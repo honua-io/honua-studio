@@ -381,6 +381,7 @@ describe("<honua-studio-control-bar>", () => {
       const rows = [
         { featureId: 1, properties: { year_built: 1987 } },
         { featureId: 2, properties: { year_built: 2001 } },
+        { featureId: 3, properties: { year_built: "1987" } },
       ];
       const loader: WidgetDataLoader = async () => ({ ok: true as const, truncated: false, rows });
       const runtime = new StudioInteractionRuntime({ controller });
@@ -398,7 +399,11 @@ describe("<honua-studio-control-bar>", () => {
       expect(clause).toEqual({ field: "year_built", operator: "=", value: 1987 });
       expect(runtime.appearance.filters.parcels).toEqual(["==", ["get", "year_built"], 1987]);
       expect(filterWidgetRows(rows, clause ? [clause] : [], "src-parcels")).toEqual({ ok: true, rows: [rows[0]] });
-      expect(query<HTMLSelectElement>(element, "#filter-built")?.value).toBe("1987");
+      const rendered = query<HTMLSelectElement>(element, "#filter-built");
+      expect([...(rendered?.options ?? [])].map((option) => option.value)).toEqual(["", "1987", "2001"]);
+      expect([...(rendered?.options ?? [])].filter((option) => option.selected).map((option) => option.value)).toEqual([
+        "1987",
+      ]);
       runtime.dispose();
     });
 

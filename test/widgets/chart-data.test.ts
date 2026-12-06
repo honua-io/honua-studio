@@ -119,21 +119,15 @@ describe("widgets/chart-data", () => {
   });
 
   it("re-aggregates the 'Other' tail with the chart's own op instead of summing group results", () => {
-    const rows = Array.from({ length: 30 }, (_, index) => [
-      { hood: `n${index}`, price: 1000 - index * 10 },
-      { hood: `n${index}`, price: 1000 - index * 10 + 4 },
-    ]).flat();
-    const tailRows = rows.filter((row) => Number(row.hood.slice(1)) >= 23);
-    const tailPrices = tailRows.map((row) => row.price);
-    const expected = {
-      mean: tailPrices.reduce((total, price) => total + price, 0) / tailPrices.length,
-      min: Math.min(...tailPrices),
-      max: Math.max(...tailPrices),
-      sum: tailPrices.reduce((total, price) => total + price, 0),
-    };
+    const head = Array.from({ length: 23 }, (_, index) =>
+      Array.from({ length: 5 }, () => ({ hood: `n${index}`, price: 100 })),
+    ).flat();
+    const tail = [1, 2, 3].map((price) => ({ hood: "A", price })).concat({ hood: "B", price: 10 });
+    const rows = [...head, ...tail];
+    const expected = { count: 4, sum: 16, mean: 4, min: 1, max: 10, median: 2.5 };
     for (const [fn, value] of Object.entries(expected)) {
       const series = chartSeriesFromSpec(specFor({ groupBy: "hood", measure: { fn, field: "price" } }, rows), rows);
-      expect(series.points.at(-1)).toEqual({ label: "Other (7)", value, order: "\uffff" });
+      expect(series.points.at(-1)).toEqual({ label: "Other (2)", value, order: "\uffff" });
     }
   });
 

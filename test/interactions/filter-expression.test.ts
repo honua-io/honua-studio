@@ -4,9 +4,11 @@
  * expression"), so this adapter is where a wrong translation would turn a
  * working control into one that filters everything away.
  */
+import type { FilterClause } from "@honua/sdk-js/exploration";
 import { describe, expect, it } from "vitest";
 
 import { clauseToMaplibreFilter, clausesToMaplibreFilter } from "../../src/interactions/filter-expression.js";
+import { filterWidgetRows } from "../../src/widgets/filter-rows.js";
 
 describe("interactions/filter-expression", () => {
   it("maps the comparison operators, spelling `=` as MapLibre's `==`", () => {
@@ -98,11 +100,34 @@ describe("interactions/filter-expression", () => {
   });
 });
 
+it("keeps the whole end day when feature dates are full ISO timestamps", () => {
+  const rows = ["2026-01-02T23:00:00Z", "2026-01-03T00:00:00.000Z", "2026-01-03T18:30:00Z", "2026-01-04T00:00:00Z"].map(
+    (day, featureId) => ({ featureId, properties: { day } }),
+  );
+  const kept = (clause: FilterClause) => {
+    const result = filterWidgetRows(rows, [clause], "src");
+    return result.ok ? result.rows.map((row) => row.featureId) : result.reason;
+  };
+  expect(clauseToMaplibreFilter({ field: "day", operator: "<=", value: "2026-01-03" })).toEqual([
+    "<",
+    ["get", "day"],
+    "2026-01-04",
+  ]);
+  expect(kept({ field: "day", operator: "<=", value: "2026-01-03" })).toEqual([0, 1, 2]);
+  expect(kept({ field: "day", operator: ">", value: "2026-01-02" })).toEqual([1, 2, 3]);
+  expect(kept({ field: "day", operator: "between", value: ["2026-01-03", "2026-01-03"] })).toEqual([1, 2]);
+  expect(clauseToMaplibreFilter({ field: "code", operator: "<=", value: "R-5" })).toEqual([
+    "<=",
+    ["get", "code"],
+    "R-5",
+  ]);
+});
+
 it("keeps ISO date bounds textual, admits finite negative numbers and rejects mixed or malformed ranges", () => {
   expect(clauseToMaplibreFilter({ field: "day", operator: "between", value: ["2026-01-01", "2026-01-03"] })).toEqual([
     "all",
     [">=", ["get", "day"], "2026-01-01"],
-    ["<=", ["get", "day"], "2026-01-03"],
+    ["<", ["get", "day"], "2026-01-04"],
   ]);
   expect(clauseToMaplibreFilter({ field: "temperature", operator: "between", value: [-10, 0] })).toEqual([
     "all",

@@ -246,18 +246,13 @@ function groupedSeries(
   };
 }
 
-/** A grouped point that still carries its measured values, so a merged tail can be re-aggregated. */
+/** A grouped point that keeps its measured values, so a merged tail can be re-aggregated. */
 interface GroupedPoint extends ChartPoint {
   readonly values: readonly number[];
   readonly count: number;
 }
 
-/**
- * Folds a long categorical tail into one "Other" point. A chart with 900
- * bars is not a chart; a chart that silently shows only the first 24 is a
- * lie. "Other" is the honest third option. Its value is the chart's own
- * aggregate over every tail row, so a mean stays a mean.
- */
+/** Folds a long categorical tail into one "Other" point, aggregated over every tail row with the chart's own op. */
 function boundCategories(
   points: readonly GroupedPoint[],
   op: HonuaChartEncodingChannel["aggregate"],
