@@ -51,5 +51,8 @@
     "typescript": "^5.9.2",
     "vite": "^8.3.5",
     "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "@honua/honua-migrate": "npm:@honua/sdk@0.5.2"
   }
 }
