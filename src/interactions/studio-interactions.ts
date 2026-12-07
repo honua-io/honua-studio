@@ -63,7 +63,7 @@ import {
   controlTargetLayers,
   readControlConfig,
 } from "../controls/control-config.js";
-import { type MaplibreFilter, clausesToMaplibreFilter } from "./filter-expression.js";
+import { type MaplibreFilter, clausesToMaplibreFilter, readRangeFilterBound } from "./filter-expression.js";
 import { describeFilterClause } from "./filter-label.js";
 
 /**
@@ -177,8 +177,12 @@ export class StudioInteractionRuntime {
    */
   public publishControlChange(controlId: string, clause: FilterClause | undefined): void {
     if (this.#disposed) return;
-    if (clause === undefined) this.#controlChannel.clearFilter(controlId);
-    else this.#controlChannel.setFilter(controlId, clause);
+    if (clause === undefined) {
+      this.#controlChannel.clearFilter(controlId);
+      return;
+    }
+    if (sameRangeFilterClause(this.#controlsView.state.filters[controlId], clause)) return;
+    this.#controlChannel.setFilter(controlId, clause);
   }
 
   /** Convenience for an `opacity` control: publishes its value on the shared channel under {@link OPACITY_CLAUSE_FIELD}. */
@@ -464,6 +468,21 @@ function opacityTargets(state: CompositionState, control: CompositionControl): r
 
 function appearanceEqual(a: StudioLayerAppearance, b: StudioLayerAppearance): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function sameRangeFilterClause(existing: FilterClause | undefined, next: FilterClause): boolean {
+  if (!existing || existing.field !== next.field || existing.operator !== "between" || next.operator !== "between") {
+    return false;
+  }
+  const a = readRangeFilterBound(existing.value);
+  const b = readRangeFilterBound(next.value);
+  if (!a || !b) return false;
+  return (
+    a.min === b.min &&
+    a.max === b.max &&
+    a.maxExclusive === b.maxExclusive &&
+    JSON.stringify(existing.appliesTo ?? null) === JSON.stringify(next.appliesTo ?? null)
+  );
 }
 
 /** Re-exported so a caller needs one import for the whole interaction surface. */

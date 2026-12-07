@@ -274,11 +274,11 @@ it("a complete date-range gesture uses emitted ISO dates for exact map, chart an
   const el = mount();
   const controller = new CompositionController(createEmptyCompositionState());
   const rows = [
-    { featureId: 1, properties: { day: "2025-12-31", district: "West", label: "before" } },
-    { featureId: 2, properties: { day: "2026-01-01", district: "East", label: "start" } },
+    { featureId: 1, properties: { day: "2025-12-31T23:59:59Z", district: "West", label: "before" } },
+    { featureId: 2, properties: { day: "2026-01-01T00:00:00Z", district: "East", label: "start" } },
     { featureId: 3, properties: { day: "2026-01-02", district: "West", label: "middle" } },
-    { featureId: 4, properties: { day: "2026-01-03", district: "East", label: "end" } },
-    { featureId: 5, properties: { day: "2026-01-04", district: "East", label: "after" } },
+    { featureId: 4, properties: { day: "2026-01-03T18:30:00Z", district: "East", label: "end" } },
+    { featureId: 5, properties: { day: "2026-01-04T00:00:00Z", district: "East", label: "after" } },
     { featureId: 6, properties: { day: 1767312000000, district: "West", label: "numeric epoch" } },
   ];
   el.widgetDataLoader = async () => ({ ok: true, truncated: false, rows });
@@ -309,7 +309,11 @@ it("a complete date-range gesture uses emitted ISO dates for exact map, chart an
   gesture("to", "2026-01-03");
   await expect
     .poll(() => el.interactions!.clauseFor("period"))
-    .toEqual({ field: "day", operator: "between", value: ["2026-01-01", "2026-01-03"] });
+    .toEqual({
+      field: "day",
+      operator: "between",
+      value: { min: "2026-01-01", max: "2026-01-04", maxExclusive: true },
+    });
   await expect
     .poll(
       () =>
@@ -327,11 +331,23 @@ it("a complete date-range gesture uses emitted ISO dates for exact map, chart an
   expect(el.interactions!.appearance.filters.roads).toEqual([
     "all",
     [">=", ["get", "day"], "2026-01-01"],
-    ["<=", ["get", "day"], "2026-01-03"],
+    ["<", ["get", "day"], "2026-01-04"],
   ]);
+  expect(
+    el.controlBar!.shadowRoot!.querySelector<HTMLInputElement>('[data-testid="studio-control-date-to"]')?.value,
+  ).toBe("2026-01-03");
   expect(rows[5].properties.day).toBe(1767312000000);
   gesture("from", "");
-  await expect.poll(() => el.interactions!.clauseFor("period")?.operator).toBe("<=");
+  await expect
+    .poll(() => el.interactions!.clauseFor("period"))
+    .toEqual({
+      field: "day",
+      operator: "<",
+      value: "2026-01-04",
+    });
+  expect(
+    el.controlBar!.shadowRoot!.querySelector<HTMLInputElement>('[data-testid="studio-control-date-to"]')?.value,
+  ).toBe("2026-01-03");
   gesture("to", "");
   await expect.poll(() => el.widgetDeck?.shadowRoot?.querySelectorAll("td").length).toBe(6);
   expect(el.interactions!.appearance.filters.roads).toBeUndefined();
