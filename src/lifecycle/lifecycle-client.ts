@@ -56,6 +56,7 @@ import type {
   StudioPackageDraftListResponse,
   StudioPackageDraftQuery,
   StudioPackageDraftReplaceRequest,
+  StudioPackageFamily,
   StudioPackageFamilyCapabilities,
   StudioPreviewPlan,
   StudioProblemDetails,
@@ -252,6 +253,14 @@ export class StudioLifecycleClient {
 
   public async deleteDraft(draftId: string): Promise<void> {
     await this.#request("DELETE", `/package-drafts/${encodeURIComponent(draftId)}`);
+  }
+
+  /**
+   * Permanently deletes a Studio content item along with its drafts and saved versions
+   * (`DELETE /api/v1/studio/{kind}/{id}`). Call only from a human-confirmed UI interaction.
+   */
+  public async deleteContentItem(family: StudioPackageFamily, itemId: string): Promise<void> {
+    await this.#request("DELETE", `/${encodeURIComponent(family)}/${encodeURIComponent(itemId)}`);
   }
 
   public validateDraft(draftId: string): Promise<StudioValidationSummary> {

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { registerAllStudioElements } from "../../src/elements/registry.js";
 import type { HonuaStudioLifecyclePanelElement } from "../../src/elements/studio-lifecycle-panel-element.js";
-import type { HonuaStudioLifecycleActivityDetail } from "../../src/elements/types.js";
+import type { HonuaStudioItemDeletedDetail, HonuaStudioLifecycleActivityDetail } from "../../src/elements/types.js";
 import type { StudioApprovalPending } from "../../src/lifecycle/approval-pending.js";
 import type {
   StudioContentVersion,
@@ -73,6 +73,8 @@ class FakeLifecycleClient {
 
   public requestPublishCalls: unknown[] = [];
   public requestRollbackCalls: unknown[] = [];
+  public deleteContentItemCalls: { family: string; itemId: string }[] = [];
+  public deleteContentItemError: Error | undefined;
   /** Tracks drafts created by `reopenVersion` so a subsequent `getDraft` (the element ALWAYS re-fetches after switching `.draftId` rather than trusting `reopenVersion`'s own return value) reflects the reopened `baseVersionId` — mirrors a real server's behavior. */
   #reopenedDrafts = new Map<string, StudioPackageDraft>();
 
@@ -131,6 +133,11 @@ class FakeLifecycleClient {
   async requestRollback(itemId: unknown, input: unknown): Promise<StudioRollbackRequest | StudioApprovalPending> {
     this.requestRollbackCalls.push({ itemId, input });
     return this.rollbackResponse;
+  }
+
+  async deleteContentItem(family: string, itemId: string): Promise<void> {
+    this.deleteContentItemCalls.push({ family, itemId });
+    if (this.deleteContentItemError) throw this.deleteContentItemError;
   }
 }
 
@@ -545,6 +552,72 @@ describe("<honua-studio-lifecycle-panel> (honua-studio#9)", () => {
 
       expect(client.requestPublishCalls).toHaveLength(0);
       expect(client.requestRollbackCalls).toHaveLength(0);
+      expect(client.deleteContentItemCalls).toHaveLength(0);
+    });
+
+    it("the delete flow requires typing the package key before calling client.deleteContentItem and dispatches honua-studio-item-deleted", async () => {
+      const { el, client } = mount(new FakeLifecycleClient());
+      const deletedEvents: HonuaStudioItemDeletedDetail[] = [];
+      const activityKinds: HonuaStudioLifecycleActivityDetail["kind"][] = [];
+      el.addEventListener("honua-studio-item-deleted", (event) => {
+        deletedEvents.push((event as CustomEvent<HonuaStudioItemDeletedDetail>).detail);
+      });
+      el.addEventListener("honua-studio-lifecycle-activity", (event) => {
+        activityKinds.push((event as CustomEvent<HonuaStudioLifecycleActivityDetail>).detail.kind);
+      });
+      el.draftId = "draft-1";
+      await flush();
+
+      const deleteBtn = el.shadowRoot?.querySelector<HTMLButtonElement>('[data-testid="lifecycle-delete-item"]');
+      expect(deleteBtn?.textContent).toContain("Delete map");
+      deleteBtn?.click();
+      await flush();
+      expect(client.deleteContentItemCalls).toHaveLength(0);
+
+      const submit = () => el.shadowRoot?.querySelector<HTMLButtonElement>('[data-testid="lifecycle-confirm-submit"]');
+      expect(submit()?.disabled).toBe(true);
+
+      const input = el.shadowRoot?.querySelector<HTMLInputElement>('[data-testid="lifecycle-confirm-input"]');
+      if (input) {
+        input.value = "parcels-overview";
+        input.dispatchEvent(new Event("input"));
+      }
+      await flush();
+      expect(submit()?.disabled).toBe(false);
+      submit()?.click();
+      await flush();
+
+      expect(client.deleteContentItemCalls).toEqual([{ family: "map", itemId: "item-1" }]);
+      expect(deletedEvents).toEqual([{ itemId: "item-1", family: "map", packageKey: "parcels-overview" }]);
+      expect(activityKinds).toContain("item-deleted");
+      expect(el.itemId).toBeUndefined();
+      expect(el.draftId).toBeUndefined();
+      expect(el.draft).toBeUndefined();
+    });
+
+    it("surfaces server errors when deleteContentItem fails without clearing the open item", async () => {
+      const client = new FakeLifecycleClient();
+      client.deleteContentItemError = new Error("Still referenced by dashboard ops.");
+      const { el } = mount(client);
+      el.itemId = "item-1";
+      el.family = "map";
+      await flush();
+
+      el.shadowRoot?.querySelector<HTMLButtonElement>('[data-testid="lifecycle-delete-item"]')?.click();
+      await flush();
+      const input = el.shadowRoot?.querySelector<HTMLInputElement>('[data-testid="lifecycle-confirm-input"]');
+      if (input) {
+        input.value = "parcels-overview";
+        input.dispatchEvent(new Event("input"));
+      }
+      await flush();
+      el.shadowRoot?.querySelector<HTMLButtonElement>('[data-testid="lifecycle-confirm-submit"]')?.click();
+      await flush();
+
+      expect(el.shadowRoot?.querySelector('[data-testid="lifecycle-panel-error"]')?.textContent).toContain(
+        "Still referenced by dashboard ops.",
+      );
+      expect(el.itemId).toBe("item-1");
     });
   });
 

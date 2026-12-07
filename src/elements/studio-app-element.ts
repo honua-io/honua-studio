@@ -319,6 +319,11 @@ export class HonuaStudioAppElement extends HonuaStudioElementBase {
     return this.#release.reopenVersion(versionId);
   }
 
+  /** Permanently delete the active Studio map/item, its drafts, and saved versions, then detach the editor. */
+  public deleteEditorItem(): Promise<void> {
+    return this.#release.deleteItem();
+  }
+
   public get selectedDesignRelationship(): DesignRelationship | undefined {
     return this.#designInspector.selectedRelationship;
   }

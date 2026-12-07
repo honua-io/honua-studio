@@ -37,14 +37,16 @@
  */
 import { runtimeLifecycleClient } from "../app/runtime-clients.js";
 import type { StudioLifecycleClient } from "../lifecycle/lifecycle-client.js";
-import type {
-  StudioContentVersion,
-  StudioPackageDraft,
-  StudioPublicationIntent,
-  StudioRollbackPointer,
-  StudioVersionComparison,
+import {
+  STUDIO_PACKAGE_FAMILIES,
+  type StudioContentVersion,
+  type StudioPackageDraft,
+  type StudioPackageFamily,
+  type StudioPublicationIntent,
+  type StudioVersionComparison,
 } from "../lifecycle/lifecycle-types.js";
 import { HonuaStudioElementBase } from "./base-element.js";
+import { type PendingConfirm, confirmDialogCopy, renderDeleteSectionHtml } from "./lifecycle-confirm-view.js";
 import {
   PUBLICATION_VISIBILITIES,
   type PublicationChoice,
@@ -53,11 +55,7 @@ import {
 } from "./lifecycle-publication-choice.js";
 import { resolveInjectedAuth } from "./session.js";
 import { baseElementStyles, lifecycleStyles } from "./styles.js";
-import type { AuthSession, HonuaStudioLifecycleActivityDetail } from "./types.js";
-
-type PendingConfirm =
-  | { readonly kind: "publish"; readonly versionId: string; readonly intent: StudioPublicationIntent | undefined }
-  | { readonly kind: "rollback"; readonly targetVersionId: string; readonly pointer: StudioRollbackPointer };
+import type { AuthSession, HonuaStudioItemDeletedDetail, HonuaStudioLifecycleActivityDetail } from "./types.js";
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
@@ -73,7 +71,7 @@ function shortHash(hash: string): string {
 
 export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
   static get observedAttributes(): string[] {
-    return ["label", "item-id", "draft-id"];
+    return ["label", "item-id", "draft-id", "family"];
   }
 
   #auth: AuthSession | undefined;
@@ -108,6 +106,7 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
    * mutates state or renders — never a stale one racing ahead of it.
    */
   #loadToken = 0;
+  #suppressAttributeLoad = false;
 
   public get auth(): AuthSession | undefined {
     return this.#auth;
@@ -149,6 +148,16 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
     else this.setAttribute("draft-id", value);
   }
 
+  /** Optional content family hint — mirrors the `family` attribute. */
+  public get family(): string | undefined {
+    return this.getAttribute("family") ?? undefined;
+  }
+
+  public set family(value: string | undefined) {
+    if (value === undefined) this.removeAttribute("family");
+    else this.setAttribute("family", value);
+  }
+
   /** The most recently loaded draft, if any — read-only, refreshed by `#load()`. */
   public get draft(): StudioPackageDraft | undefined {
     return this.#draft;
@@ -168,7 +177,7 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
   }
 
   public attributeChangedCallback(name: string): void {
-    if (!this.isConnected) return;
+    if (!this.isConnected || this.#suppressAttributeLoad) return;
     if (name === "item-id" || name === "draft-id") {
       this.#pendingConfirm = undefined;
       this.#comparison = undefined;
@@ -324,6 +333,20 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
     this.render();
   }
 
+  #openDeleteConfirm(): void {
+    const family = this.#resolveFamily();
+    if (!this.#itemId || !family) return;
+    this.#pendingConfirm = { kind: "delete", family };
+    this.#confirmText = "";
+    this.#actionMessage = undefined;
+    this.render();
+  }
+
+  #resolveFamily(): StudioPackageFamily | undefined {
+    const candidate = this.#draft?.family ?? this.#versions[0]?.envelope.family ?? this.family;
+    return STUDIO_PACKAGE_FAMILIES.find((family) => family === candidate);
+  }
+
   #cancelConfirm(): void {
     this.#pendingConfirm = undefined;
     this.#confirmText = "";
@@ -342,7 +365,8 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
   #canConfirm(): boolean {
     const pending = this.#pendingConfirm;
     return (
-      this.#confirmTextMatchesKey() && Boolean(pending && (pending.kind === "rollback" || this.#publishIntent(pending)))
+      this.#confirmTextMatchesKey() &&
+      Boolean(pending && (pending.kind === "rollback" || pending.kind === "delete" || this.#publishIntent(pending)))
     );
   }
 
@@ -362,6 +386,10 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
     this.#confirmSubmitting = true;
     this.render();
     try {
+      if (pending.kind === "delete") {
+        await this.#executeDelete(pending.family);
+        return;
+      }
       if (pending.kind === "publish") {
         const request = await this.client.requestPublish(this.#itemId, pending.versionId, {
           intent: this.#publishIntent(pending),
@@ -430,6 +458,34 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
     }
   }
 
+  async #executeDelete(family: StudioPackageFamily): Promise<void> {
+    const itemId = this.#itemId;
+    if (!itemId) return;
+    const packageKey = this.#confirmPackageKey();
+    await this.client.deleteContentItem(family, itemId);
+    this.#loadToken++;
+    this.#itemId = undefined;
+    this.#draft = undefined;
+    this.#versions = [];
+    this.#comparison = undefined;
+    this.#pendingConfirm = undefined;
+    this.#confirmText = "";
+    this.#suppressAttributeLoad = true;
+    try {
+      this.removeAttribute("item-id");
+      this.removeAttribute("draft-id");
+    } finally {
+      this.#suppressAttributeLoad = false;
+    }
+    this.#actionMessage = `Deleted ${family}${packageKey ? ` ${packageKey}` : ""}.`;
+    this.#activity({ kind: "item-deleted", itemId, message: this.#actionMessage });
+    this.dispatchTypedEvent<HonuaStudioItemDeletedDetail>("honua-studio-item-deleted", {
+      itemId,
+      family,
+      ...(packageKey ? { packageKey } : {}),
+    });
+  }
+
   protected render(): void {
     const label = this.getAttribute("label") ?? "Lifecycle";
     this.setShadowHtml(`
@@ -442,6 +498,7 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
         ${this.#renderPendingPublicationBanner()}
         ${this.#renderVersionsSection()}
         ${this.#renderComparisonSection()}
+        ${this.#renderDeleteSection()}
         ${this.#renderConfirmDialog()}
       </section>
     `);
@@ -576,21 +633,23 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
     `;
   }
 
+  #renderDeleteSection(): string {
+    const family = this.#resolveFamily();
+    return this.#itemId && family && this.#confirmPackageKey() ? renderDeleteSectionHtml(family, escapeHtml) : "";
+  }
+
   #renderConfirmDialog(): string {
     const pending = this.#pendingConfirm;
     if (!pending) return "";
     const expectedKey = this.#confirmPackageKey() ?? "";
     const matches = this.#canConfirm();
-    const title =
-      pending.kind === "publish"
-        ? `Confirm publish of version ${pending.versionId}`
-        : `Confirm rollback (${pending.pointer}) to version ${pending.targetVersionId}`;
+    const { title, warning, submitLabel } = confirmDialogCopy(pending, expectedKey);
     return `
       <div class="lifecycle-confirm" data-testid="lifecycle-confirm-dialog" role="alertdialog" aria-label="${escapeHtml(title)}">
         <p><strong>${escapeHtml(title)}</strong></p>
         ${pending.kind === "publish" && !pending.intent ? this.#renderPublicationChoice() : ""}
         <p class="hn-muted">
-          This action is irreversible except by a further rollback. Type the content key
+          ${escapeHtml(warning)} Type the content key
           <strong data-testid="lifecycle-confirm-expected-key">${escapeHtml(expectedKey)}</strong> to confirm.
         </p>
         <input
@@ -607,7 +666,7 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
             class="hn-btn hn-btn--sm"
             data-testid="lifecycle-confirm-submit"
             ${matches && !this.#confirmSubmitting ? "" : "disabled"}
-          >${pending.kind === "publish" ? "Confirm publish" : "Confirm rollback"}</button>
+          >${escapeHtml(submitLabel)}</button>
           <button type="button" class="hn-btn hn-btn--sm" data-testid="lifecycle-confirm-cancel">Cancel</button>
         </div>
       </div>
@@ -698,6 +757,9 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
     root
       .querySelector('[data-testid="lifecycle-compare-button"]')
       ?.addEventListener("click", () => void this.compareSelected(), { signal });
+    root
+      .querySelector('[data-testid="lifecycle-delete-item"]')
+      ?.addEventListener("click", () => this.#openDeleteConfirm(), { signal });
 
     this.#bindConfirmListeners(root, signal);
   }
