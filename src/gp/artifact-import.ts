@@ -1,6 +1,10 @@
 import { createHonuaAdminClient } from "@honua/app-platform/control-plane";
 import type { ImportRowError } from "./import-failure.js";
 
+export const IMPORT_LOAD_MODES = ["CreateOnly", "Append", "Replace"] as const;
+export type ImportLoadMode = (typeof IMPORT_LOAD_MODES)[number];
+export const IMPORT_TARGET_EXISTS_CODE = "import.target_exists" as const;
+
 export interface ImportedProcessDataset {
   readonly tableName: string;
   readonly physicalTableName: string;
@@ -25,6 +29,7 @@ export interface ArtifactImportSource {
   readonly sha256: string;
   readonly bytes: number;
   readonly tableName: string;
+  readonly loadMode?: ImportLoadMode;
 }
 interface RetainedImport {
   readonly uploadId: string;

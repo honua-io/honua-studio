@@ -47,7 +47,7 @@ async function importZones(root, headers) {
   form.set("file", new Blob([zonesGeoJson()], { type: "application/geo+json" }), "zones.geojson");
   form.set("tableName", TABLE);
   form.set("targetSrid", "4326");
-  form.set("overwriteExisting", "true");
+  form.set("LoadMode", "Replace");
   const response = await fetch(`${root}/api/v1/admin/import/upload`, { method: "POST", headers, body: form });
   const body = await response.json();
   if (!response.ok || body.success === false) {

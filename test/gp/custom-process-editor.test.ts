@@ -129,11 +129,100 @@ describe("custom-code workspace adapter", () => {
     expect(layer.layerId).toBe(47);
     const calls = vi.mocked(fetchImpl).mock.calls;
     expect(calls[1]![0]).toBe("/api/processes/admin/import/upload");
-    expect(calls[1]![1]!.body).toBeInstanceOf(FormData);
+    const uploadForm = calls[1]![1]!.body as FormData;
+    expect(uploadForm).toBeInstanceOf(FormData);
+    expect(uploadForm.get("LoadMode")).toBe("CreateOnly");
+    expect(uploadForm.get("overwriteExisting")).toBeNull();
     expect(JSON.parse(String(calls[2]![1]!.body))).toMatchObject({
       schema: "honua_data",
       table: "imported_points_123",
     });
+  });
+
+  it("sends LoadMode and allows retrying with Append or Replace after 409 import.target_exists", async () => {
+    const bytes = new TextEncoder().encode('{"type":"FeatureCollection","features":[]}');
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("");
+    const receipt: LocalRunReceipt = {
+      ...runIdentity,
+      runId: "run",
+      snapshotDigest: "immutable",
+      status: "succeeded",
+      artifacts: [{ path: "runs/artifacts/points.geojson", bytes: bytes.length, sha256: digest }],
+    };
+    const postedModes: Array<string | null> = [];
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== "POST") return new Response(bytes);
+      const form = init.body as FormData;
+      postedModes.push(form.get("LoadMode") as string | null);
+      if (postedModes.length === 1) {
+        return new Response(
+          JSON.stringify({
+            type: "https://honua.io/problems/admin",
+            title: "Conflict",
+            status: 409,
+            detail: "A table with this name already exists.",
+            code: "import.target_exists",
+          }),
+          { status: 409, headers: { "content-type": "application/problem+json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          success: true,
+          tableName: "points",
+          physicalTableName: "imported_points_123",
+          schema: "honua_data",
+        }),
+      );
+    }) as unknown as typeof fetch;
+    const entries = new Map<string, string>();
+    const commandStorage = {
+      getItem: (key: string) => entries.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        entries.set(key, value);
+      },
+    };
+    const client = new LocalProcessEditor({ ...options, fetchImpl, commandStorage });
+
+    const conflict = await client.importArtifact(receipt, receipt.artifacts![0]!.path, {
+      tableName: "points",
+      loadMode: "CreateOnly",
+    });
+    expect(conflict).toMatchObject({ status: "failed", code: "import.target_exists" });
+
+    const replaced = await client.importArtifact(receipt, receipt.artifacts![0]!.path, {
+      tableName: "points",
+      loadMode: "Replace",
+    });
+    expect(replaced.status).toBe("completed");
+
+    const appended = await client.importArtifact(receipt, receipt.artifacts![0]!.path, {
+      tableName: "points",
+      loadMode: "Append",
+    });
+    expect(appended.status).toBe("completed");
+    expect(postedModes).toEqual(["CreateOnly", "Replace", "Append"]);
+  });
+
+  it("rejects an unsupported LoadMode before issuing any network request", async () => {
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    const client = new LocalProcessEditor({ ...options, fetchImpl });
+    await expect(
+      client.importArtifact(
+        {
+          ...runIdentity,
+          runId: "run",
+          snapshotDigest: "immutable",
+          status: "succeeded",
+          artifacts: [{ path: "points.geojson", bytes: 4, sha256: "f".repeat(64) }],
+        },
+        "points.geojson",
+        { tableName: "points", loadMode: "Overwrite" as never },
+      ),
+    ).rejects.toThrow("LoadMode must be CreateOnly, Append or Replace");
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
 

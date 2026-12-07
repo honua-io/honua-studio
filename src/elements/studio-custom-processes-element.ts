@@ -1,14 +1,23 @@
-import type {
-  ImportedProcessDataset,
-  LocalProcessEditor,
-  LocalProjectIdentity,
-  LocalReadOnlyFile,
-  LocalRunReceipt,
-  LocalSourceFile,
-  ProcessImportReceipt,
-  PublishedProcessLayer,
+import {
+  IMPORT_LOAD_MODES,
+  IMPORT_TARGET_EXISTS_CODE,
+  type ImportLoadMode,
+  type ImportedProcessDataset,
+  type LocalProcessEditor,
+  type LocalProjectIdentity,
+  type LocalReadOnlyFile,
+  type LocalRunReceipt,
+  type LocalSourceFile,
+  type ProcessImportReceipt,
+  type PublishedProcessLayer,
 } from "../gp/custom-process-editor.js";
 import { HonuaStudioElementBase } from "./base-element.js";
+
+const LOAD_MODE_LABELS: Readonly<Record<ImportLoadMode, string>> = {
+  CreateOnly: "Create new table",
+  Append: "Append to existing table",
+  Replace: "Replace existing table",
+};
 
 /** Separate Python/.NET source/fixture lane. Every run is a local sandbox snapshot. */
 export class HonuaStudioCustomProcessesElement extends HonuaStudioElementBase {
@@ -31,6 +40,8 @@ export class HonuaStudioCustomProcessesElement extends HonuaStudioElementBase {
     this.#receipt = undefined;
     this.#dataset = undefined;
     this.#layer = undefined;
+    this.#selectedArtifact = undefined;
+    this.#loadMode = "CreateOnly";
     this.#values = {};
     if (this.isConnected) this.render();
   }
@@ -120,6 +131,8 @@ export class HonuaStudioCustomProcessesElement extends HonuaStudioElementBase {
   #importTimer: ReturnType<typeof setTimeout> | undefined;
   #importPolls = 0;
   #layer: PublishedProcessLayer | undefined;
+  #selectedArtifact: string | undefined;
+  #loadMode: ImportLoadMode = "CreateOnly";
   #message = "Connect the local sandbox bridge to edit Python or .NET projects.";
   #busy = false;
   #values: Record<string, string> = {};
@@ -145,7 +158,7 @@ export class HonuaStudioCustomProcessesElement extends HonuaStudioElementBase {
     this.#importTimer = undefined;
     const root = this.shadowRoot;
     if (!root) return;
-    root.innerHTML = `<style>:host{display:block;padding:1rem;font:14px system-ui}textarea{display:block;box-sizing:border-box;width:100%;min-height:18rem;font:13px monospace}button,input,select{margin:.4rem}pre{white-space:pre-wrap}details{margin:.5rem 0}li{overflow-wrap:anywhere}label{display:block}</style><h2>Custom Python / .NET</h2><p>Source and fixture bytes are frozen for each run. Restore, build and execution stay in the isolated container. Open the project in your IDE for breakpoints.</p><button data-action="load">Load project</button><details data-read-only><summary>Read-only project files</summary><ul aria-label="Read-only project files"></ul></details><select aria-label="Source file"></select><textarea aria-label="Process source" spellcheck="false"></textarea><button data-action="save">Save source</button><button data-action="run">Run immutable snapshot</button><button data-action="refresh">Refresh run</button><button data-action="cancel">Cancel run</button><label>Output artifact<select data-artifact></select></label><label>Dataset table<input data-field="table" /></label><button data-action="import">Import artifact as dataset</button><button data-action="resume-import">Resume saved import</button><button data-action="cancel-import">Cancel import</button><label>Managed database connection ID<input data-field="connection" /></label><label>Service name<input data-field="service" /></label><label>Layer title<input data-field="layer" /></label><button data-action="publish">Publish imported dataset</button><button data-action="map">Add published layer to map</button><pre role="status"></pre>`;
+    root.innerHTML = `<style>:host{display:block;padding:1rem;font:14px system-ui}textarea{display:block;box-sizing:border-box;width:100%;min-height:18rem;font:13px monospace}button,input,select{margin:.4rem}pre{white-space:pre-wrap}details{margin:.5rem 0}li{overflow-wrap:anywhere}label{display:block}</style><h2>Custom Python / .NET</h2><p>Source and fixture bytes are frozen for each run. Restore, build and execution stay in the isolated container. Open the project in your IDE for breakpoints.</p><button data-action="load">Load project</button><details data-read-only><summary>Read-only project files</summary><ul aria-label="Read-only project files"></ul></details><select aria-label="Source file"></select><textarea aria-label="Process source" spellcheck="false"></textarea><button data-action="save">Save source</button><button data-action="run">Run immutable snapshot</button><button data-action="refresh">Refresh run</button><button data-action="cancel">Cancel run</button><label>Output artifact<select data-artifact></select></label><label>Dataset table<input data-field="table" /></label><label>Load mode<select data-load-mode aria-label="Load mode"></select></label><button data-action="import">Import artifact as dataset</button><div data-target-exists role="alert" hidden><p>Target table already exists. Choose Append to add rows, Replace to overwrite its rows, or enter a different table name.</p><button data-action="import-append">Append to existing table</button><button data-action="import-replace">Replace existing table</button></div><button data-action="resume-import">Resume saved import</button><button data-action="cancel-import">Cancel import</button><label>Managed database connection ID<input data-field="connection" /></label><label>Service name<input data-field="service" /></label><label>Layer title<input data-field="layer" /></label><button data-action="publish">Publish imported dataset</button><button data-action="map">Add published layer to map</button><pre role="status"></pre>`;
     const readOnly = root.querySelector<HTMLDetailsElement>("[data-read-only]")!;
     readOnly.hidden = this.#readOnlyFiles.length === 0;
     readOnly.querySelector("summary")!.textContent = `Read-only project files (${this.#readOnlyFiles.length})`;
@@ -178,19 +191,7 @@ export class HonuaStudioCustomProcessesElement extends HonuaStudioElementBase {
       this.#content = editor.value;
       this.#announceTask();
     });
-    const artifacts = root.querySelector<HTMLSelectElement>("[data-artifact]")!;
-    for (const artifact of this.#receipt?.artifacts ?? []) {
-      const option = document.createElement("option");
-      option.value = artifact.path;
-      option.textContent = artifact.path;
-      artifacts.append(option);
-    }
-    for (const input of root.querySelectorAll<HTMLInputElement>("input")) {
-      input.value = this.#values[input.dataset.field!] ?? "";
-      input.addEventListener("input", () => {
-        this.#values[input.dataset.field!] = input.value;
-      });
-    }
+    const artifacts = this.#bindImportControls(root);
     for (const button of root.querySelectorAll<HTMLButtonElement>("button")) {
       const action = button.dataset.action!;
       button.addEventListener("click", () => {
@@ -200,10 +201,57 @@ export class HonuaStudioCustomProcessesElement extends HonuaStudioElementBase {
     this.#paintControls();
     this.#scheduleImportPolling();
   }
+  #bindImportControls(root: ShadowRoot): HTMLSelectElement {
+    const artifacts = root.querySelector<HTMLSelectElement>("[data-artifact]")!;
+    const availableArtifacts = this.#receipt?.artifacts ?? [];
+    if (!availableArtifacts.some((item) => item.path === this.#selectedArtifact)) {
+      this.#selectedArtifact = availableArtifacts[0]?.path;
+    }
+    for (const artifact of availableArtifacts) {
+      const option = document.createElement("option");
+      option.value = artifact.path;
+      option.textContent = artifact.path;
+      option.selected = artifact.path === this.#selectedArtifact;
+      artifacts.append(option);
+    }
+    artifacts.addEventListener("change", () => {
+      this.#selectedArtifact = artifacts.value;
+    });
+    const loadModeSelect = root.querySelector<HTMLSelectElement>("[data-load-mode]")!;
+    for (const mode of IMPORT_LOAD_MODES) {
+      const option = document.createElement("option");
+      option.value = mode;
+      option.textContent = LOAD_MODE_LABELS[mode];
+      option.selected = mode === this.#loadMode;
+      loadModeSelect.append(option);
+    }
+    loadModeSelect.addEventListener("change", () => {
+      if (IMPORT_LOAD_MODES.includes(loadModeSelect.value as ImportLoadMode)) {
+        this.#loadMode = loadModeSelect.value as ImportLoadMode;
+      }
+    });
+    for (const input of root.querySelectorAll<HTMLInputElement>("input")) {
+      input.value = this.#values[input.dataset.field!] ?? "";
+      input.addEventListener("input", () => {
+        this.#values[input.dataset.field!] = input.value;
+        if (input.dataset.field === "table" && this.#hasTargetExistsConflict()) {
+          this.#import = undefined;
+          this.#paintControls();
+        }
+      });
+    }
+    return artifacts;
+  }
+  #hasTargetExistsConflict(): boolean {
+    return this.#import?.status === "failed" && this.#import.code === IMPORT_TARGET_EXISTS_CODE;
+  }
   #paintControls(): void {
     const root = this.shadowRoot;
     if (!root) return;
     root.querySelector("pre")!.textContent = this.#message;
+    const targetExists = this.#hasTargetExistsConflict();
+    const conflictBox = root.querySelector<HTMLElement>("[data-target-exists]");
+    if (conflictBox) conflictBox.hidden = !targetExists;
     for (const button of root.querySelectorAll<HTMLButtonElement>("button")) {
       const action = button.dataset.action!;
       button.disabled =
@@ -213,6 +261,8 @@ export class HonuaStudioCustomProcessesElement extends HonuaStudioElementBase {
         (["refresh", "cancel"].includes(action) && !this.#receipt) ||
         (action === "import" &&
           (this.#receipt?.status !== "succeeded" || ["pending", "unknown"].includes(this.#import?.status ?? ""))) ||
+        (["import-append", "import-replace"].includes(action) &&
+          (this.#receipt?.status !== "succeeded" || !targetExists)) ||
         (action === "cancel-import" &&
           (this.#import?.status !== "pending" || this.#import.cancellationRequested === true)) ||
         (action === "publish" && !this.#dataset) ||
@@ -268,6 +318,7 @@ export class HonuaStudioCustomProcessesElement extends HonuaStudioElementBase {
       if (action === "run") {
         if (this.#selected && this.#content !== this.#selected.content)
           throw new Error("Save source changes before running an immutable snapshot.");
+        this.#import = undefined;
         this.#dataset = undefined;
         this.#layer = undefined;
         const receipt = await client.run(this.#project);
@@ -287,10 +338,16 @@ export class HonuaStudioCustomProcessesElement extends HonuaStudioElementBase {
         this.#receipt = receipt;
         this.#message = JSON.stringify(this.#receipt, null, 2);
       }
-      if (action === "import" && this.#receipt) {
+      if ((action === "import" || action === "import-append" || action === "import-replace") && this.#receipt) {
+        const loadMode: ImportLoadMode =
+          action === "import-append" ? "Append" : action === "import-replace" ? "Replace" : this.#loadMode;
+        this.#loadMode = loadMode;
         this.#dataset = undefined;
         this.#layer = undefined;
-        const imported = await client.importArtifact(this.#receipt, artifact, this.#values.table ?? "");
+        const imported = await client.importArtifact(this.#receipt, artifact, {
+          tableName: this.#values.table ?? "",
+          loadMode,
+        });
         this.#assertClient(client);
         this.#acceptImport(imported);
         this.#importPolls = 20;
