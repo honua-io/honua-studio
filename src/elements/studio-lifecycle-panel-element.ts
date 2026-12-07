@@ -498,8 +498,8 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
         ${this.#renderPendingPublicationBanner()}
         ${this.#renderVersionsSection()}
         ${this.#renderComparisonSection()}
-        ${this.#renderDeleteSection()}
         ${this.#renderConfirmDialog()}
+        ${this.#renderDeleteSection()}
       </section>
     `);
     this.#bindListeners();
