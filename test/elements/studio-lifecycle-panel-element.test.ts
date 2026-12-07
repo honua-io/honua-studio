@@ -229,12 +229,14 @@ describe("<honua-studio-lifecycle-panel> (honua-studio#9)", () => {
     );
   });
 
-  it("Reopen as draft switches .draftId to the newly reopened draft", async () => {
+  it("Start over from version N switches .draftId to the newly reopened draft", async () => {
     const { el } = mount(new FakeLifecycleClient());
     el.draftId = "draft-1";
     await flush();
 
-    el.shadowRoot?.querySelector<HTMLButtonElement>('[data-testid="lifecycle-version-reopen"]')?.click();
+    const reopenButton = el.shadowRoot?.querySelector<HTMLButtonElement>('[data-testid="lifecycle-version-reopen"]');
+    expect(reopenButton?.textContent?.trim()).toBe("Start over from version 1");
+    reopenButton?.click();
     await flush();
 
     expect(el.draftId).toBe("draft-2");

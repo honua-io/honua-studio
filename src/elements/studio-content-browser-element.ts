@@ -39,6 +39,34 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function draftTimestamp(draft: StudioPackageDraft): number {
+  const parsed = Date.parse(draft.updatedAt);
+  return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
+}
+
+function selectExistingDraft(
+  drafts: readonly StudioPackageDraft[],
+  itemId: string,
+  family: string,
+): StudioPackageDraft | undefined {
+  let best: StudioPackageDraft | undefined;
+  let bestTime = Number.NEGATIVE_INFINITY;
+  for (const draft of drafts) {
+    if (draft.itemId !== itemId || draft.family !== family) continue;
+    const timestamp = draftTimestamp(draft);
+    if (!best || timestamp > bestTime || (timestamp === bestTime && draft.generation > best.generation)) {
+      best = draft;
+      bestTime = timestamp;
+    }
+  }
+  return best;
+}
+
+function draftOwnerLabel(draft: StudioPackageDraft): string | undefined {
+  const owner = draft.ownerId?.trim() || draft.updatedBy?.trim() || draft.createdBy?.trim();
+  return owner || undefined;
+}
+
 export class HonuaStudioContentBrowserElement extends HonuaStudioElementBase {
   static get observedAttributes(): string[] {
     return ["label"];
@@ -63,6 +91,7 @@ export class HonuaStudioContentBrowserElement extends HonuaStudioElementBase {
   #draftsTotal = 0;
   #draftsLoading = false;
   #draftsError: string | undefined;
+  #openRequestId = 0;
 
   /** Direct `AuthSession` override — falls back to the nearest `<honua-studio-app>` ancestor's `.auth`, same as `<honua-studio-canvas>`. */
   public get auth(): AuthSession | undefined {
@@ -72,6 +101,7 @@ export class HonuaStudioContentBrowserElement extends HonuaStudioElementBase {
   public set auth(auth: AuthSession | undefined) {
     this.#auth = auth;
     this.#client = undefined;
+    this.#openRequestId++;
     if (this.isConnected) this.refresh();
   }
 
@@ -83,6 +113,7 @@ export class HonuaStudioContentBrowserElement extends HonuaStudioElementBase {
 
   public set client(client: StudioLifecycleClient) {
     this.#client = client;
+    this.#openRequestId++;
     if (this.isConnected) this.refresh();
   }
 
@@ -95,12 +126,14 @@ export class HonuaStudioContentBrowserElement extends HonuaStudioElementBase {
   }
 
   protected onDisconnect(): void {
+    this.#openRequestId++;
     if (this.#searchTimer) clearTimeout(this.#searchTimer);
     this.#searchTimer = undefined;
   }
 
   /** Reloads both lists from the start (clears cursors). Safe to call any time; a host wanting a manual refresh button can call this directly. */
   public refresh(): void {
+    this.#openRequestId++;
     this.#itemsCursor = null;
     this.#drafts = [];
     this.#draftsCursor = null;
@@ -167,6 +200,35 @@ export class HonuaStudioContentBrowserElement extends HonuaStudioElementBase {
 
   #openItem(detail: HonuaStudioOpenItemDetail): void {
     this.dispatchTypedEvent<HonuaStudioOpenItemDetail>("honua-studio-open-item", detail);
+  }
+
+  async #lookupExistingDraft(
+    itemId: string,
+    family: StudioPackageFamily,
+    packageKey: string,
+  ): Promise<StudioPackageDraft | null | undefined> {
+    const requestId = ++this.#openRequestId;
+    const client = this.client;
+    try {
+      const response = await client.listPackageDrafts({ families: [family], q: packageKey, limit: 25 });
+      if (!this.#isCurrentOpenRequest(requestId, client)) return null;
+      return selectExistingDraft(response.items, itemId, family);
+    } catch {
+      return this.#isCurrentOpenRequest(requestId, client) ? undefined : null;
+    }
+  }
+
+  #isCurrentOpenRequest(requestId: number, client: StudioLifecycleClient): boolean {
+    return this.isConnected && requestId === this.#openRequestId && client === this.client;
+  }
+
+  async #openSavedItem(itemId: string, family: StudioPackageFamily, packageKey: string): Promise<void> {
+    let existing: StudioPackageDraft | null | undefined = selectExistingDraft(this.#drafts, itemId, family);
+    if (!existing && (this.#draftsLoading || this.#draftsCursor !== null)) {
+      existing = await this.#lookupExistingDraft(itemId, family, packageKey);
+      if (existing === null) return;
+    }
+    this.#openItem({ itemId, family, packageKey, ...(existing ? { draftId: existing.draftId } : {}) });
   }
 
   protected render(): void {
@@ -244,33 +306,37 @@ export class HonuaStudioContentBrowserElement extends HonuaStudioElementBase {
     `;
   }
 
+  #renderDraftRow(draft: StudioPackageDraft): string {
+    const owner = draftOwnerLabel(draft);
+    const updatedAt = draft.updatedAt?.trim();
+    return `
+      <li class="lifecycle-row" data-testid="draft-row" data-draft-id="${escapeHtml(draft.draftId)}">
+        <div class="lifecycle-row-main">
+          <span class="lifecycle-row-title">${escapeHtml(draft.packageKey)}</span>
+          <span class="lifecycle-row-meta hn-muted">
+            <span class="hn-badge">${escapeHtml(draft.family)}</span>
+            <span class="hn-badge hn-badge--status">gen ${draft.generation}</span>
+            ${owner ? `<span data-testid="draft-owner">${escapeHtml(owner)}</span>` : ""}
+            ${updatedAt ? `<span data-testid="draft-updated-at">${escapeHtml(updatedAt)}</span>` : ""}
+            <span class="hn-badge hn-badge--status">${escapeHtml(draft.validation?.status ?? "not-validated")}</span>
+            ${draft.envelope.publicationIntent ? `<span class="hn-badge" data-testid="pending-publication-badge">publish proposed</span>` : ""}
+          </span>
+        </div>
+        <button
+          type="button"
+          class="hn-btn hn-btn--sm"
+          data-testid="draft-open"
+          data-draft-id="${escapeHtml(draft.draftId)}"
+          data-item-id="${escapeHtml(draft.itemId)}"
+          data-family="${escapeHtml(draft.family)}"
+          data-package-key="${escapeHtml(draft.packageKey)}"
+        >Open</button>
+      </li>
+    `;
+  }
+
   #renderDraftsSection(): string {
-    const rows = this.#drafts
-      .map(
-        (draft) => `
-          <li class="lifecycle-row" data-testid="draft-row" data-draft-id="${escapeHtml(draft.draftId)}">
-            <div class="lifecycle-row-main">
-              <span class="lifecycle-row-title">${escapeHtml(draft.packageKey)}</span>
-              <span class="lifecycle-row-meta hn-muted">
-                <span class="hn-badge">${escapeHtml(draft.family)}</span>
-                <span class="hn-badge hn-badge--status">gen ${draft.generation}</span>
-                <span class="hn-badge hn-badge--status">${escapeHtml(draft.validation?.status ?? "not-validated")}</span>
-                ${draft.envelope.publicationIntent ? `<span class="hn-badge" data-testid="pending-publication-badge">publish proposed</span>` : ""}
-              </span>
-            </div>
-            <button
-              type="button"
-              class="hn-btn hn-btn--sm"
-              data-testid="draft-open"
-              data-draft-id="${escapeHtml(draft.draftId)}"
-              data-item-id="${escapeHtml(draft.itemId)}"
-              data-family="${escapeHtml(draft.family)}"
-              data-package-key="${escapeHtml(draft.packageKey)}"
-            >Open</button>
-          </li>
-        `,
-      )
-      .join("");
+    const rows = this.#drafts.map((draft) => this.#renderDraftRow(draft)).join("");
     return `
       <div class="lifecycle-section" data-testid="content-browser-drafts-section">
         <h3>Drafts <span class="hn-muted">(${this.#draftsTotal})</span></h3>
@@ -330,7 +396,7 @@ export class HonuaStudioContentBrowserElement extends HonuaStudioElementBase {
         () => {
           const { itemId, family, packageKey } = button.dataset;
           if (!itemId || !family || !packageKey) return;
-          this.#openItem({ itemId, family, packageKey });
+          void this.#openSavedItem(itemId, family as StudioPackageFamily, packageKey);
         },
         { signal },
       );

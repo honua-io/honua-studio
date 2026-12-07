@@ -247,3 +247,95 @@ describe("<honua-studio-content-browser> (honua-studio#9)", () => {
     await flush();
   });
 });
+
+describe("<honua-studio-content-browser> existing draft attachment and metadata", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("shows draft owner and updated time alongside generation", async () => {
+    const client = new FakeLifecycleClient();
+    client.draftsResponse = {
+      items: [
+        fakeDraft({
+          draftId: "draft-meta",
+          ownerId: "alice@example.org",
+          updatedAt: "2026-12-06T18:30:00Z",
+          generation: 4,
+        }),
+      ],
+      total: 1,
+      nextCursor: null,
+    };
+    const el = mount(client);
+    await flush();
+
+    const row = el.shadowRoot?.querySelector('[data-testid="draft-row"]');
+    expect(row?.textContent).toContain("gen 4");
+    expect(row?.querySelector('[data-testid="draft-owner"]')?.textContent).toBe("alice@example.org");
+    expect(row?.querySelector('[data-testid="draft-updated-at"]')?.textContent).toBe("2026-12-06T18:30:00Z");
+  });
+
+  it("attaches the newest existing draft when opening a Saved content item", async () => {
+    const client = new FakeLifecycleClient();
+    client.itemsResponse = {
+      items: [fakeItem({ itemId: "item-map", family: "map", packageKey: "parcels" })],
+      total: 1,
+      nextCursor: null,
+    };
+    client.draftsResponse = {
+      items: [
+        fakeDraft({
+          draftId: "draft-old",
+          itemId: "item-map",
+          family: "map",
+          packageKey: "parcels",
+          generation: 1,
+          updatedAt: "2026-12-06T01:00:00Z",
+        }),
+        fakeDraft({
+          draftId: "draft-new",
+          itemId: "item-map",
+          family: "map",
+          packageKey: "parcels",
+          generation: 2,
+          updatedAt: "2026-12-06T05:00:00Z",
+        }),
+      ],
+      total: 2,
+      nextCursor: null,
+    };
+    const el = mount(client);
+    await flush();
+
+    const detail = await new Promise<HonuaStudioOpenItemDetail>((resolve) => {
+      el.addEventListener("honua-studio-open-item", (event) => resolve((event as CustomEvent).detail), { once: true });
+      el.shadowRoot?.querySelector<HTMLButtonElement>('[data-testid="content-item-open"]')?.click();
+    });
+    expect(detail).toEqual({ itemId: "item-map", family: "map", packageKey: "parcels", draftId: "draft-new" });
+  });
+
+  it("looks up an existing draft when drafts are paginated beyond the loaded page", async () => {
+    const client = new FakeLifecycleClient();
+    client.itemsResponse = {
+      items: [fakeItem({ itemId: "item-paged", family: "map", packageKey: "county-map" })],
+      total: 1,
+      nextCursor: null,
+    };
+    client.draftsResponse = { items: [], total: 26, nextCursor: "cursor-2" };
+    const el = mount(client);
+    await flush();
+
+    client.draftsResponse = {
+      items: [fakeDraft({ draftId: "draft-page-2", itemId: "item-paged", family: "map", packageKey: "county-map" })],
+      total: 1,
+      nextCursor: null,
+    };
+    const detail = await new Promise<HonuaStudioOpenItemDetail>((resolve) => {
+      el.addEventListener("honua-studio-open-item", (event) => resolve((event as CustomEvent).detail), { once: true });
+      el.shadowRoot?.querySelector<HTMLButtonElement>('[data-testid="content-item-open"]')?.click();
+    });
+    expect(client.listPackageDraftsCalls.at(-1)).toEqual({ families: ["map"], q: "county-map", limit: 25 });
+    expect(detail).toEqual({ itemId: "item-paged", family: "map", packageKey: "county-map", draftId: "draft-page-2" });
+  });
+});

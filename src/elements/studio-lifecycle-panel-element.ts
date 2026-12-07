@@ -451,7 +451,7 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
   #renderDraftSection(): string {
     if (this.#draftLoading) return `<p class="hn-muted" data-testid="lifecycle-draft-loading">Loading draft…</p>`;
     if (!this.#draft) {
-      return `<p class="lifecycle-empty" data-testid="lifecycle-no-draft">No draft open. Reopen a version, or open a draft from the content browser.</p>`;
+      return `<p class="lifecycle-empty" data-testid="lifecycle-no-draft">No draft open. Start over from a version below, or open a draft from the content browser.</p>`;
     }
     const draft = this.#draft;
     const validation = draft.validation ?? { status: "not-validated", diagnostics: [] };
@@ -534,7 +534,7 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
             <div class="lifecycle-actions">
               <label><input type="radio" name="compare-left" data-testid="lifecycle-compare-left" value="${escapeHtml(version.versionId)}" ${this.#compareLeftId === version.versionId ? "checked" : ""}/> left</label>
               <label><input type="radio" name="compare-right" data-testid="lifecycle-compare-right" value="${escapeHtml(version.versionId)}" ${this.#compareRightId === version.versionId ? "checked" : ""}/> right</label>
-              <button type="button" class="hn-btn hn-btn--sm" data-testid="lifecycle-version-reopen" data-version-id="${escapeHtml(version.versionId)}">Reopen as draft</button>
+              <button type="button" class="hn-btn hn-btn--sm" data-testid="lifecycle-version-reopen" data-version-id="${escapeHtml(version.versionId)}">Start over from version ${version.versionNumber}</button>
               <button type="button" class="hn-btn hn-btn--sm" data-testid="lifecycle-version-publish" data-version-id="${escapeHtml(version.versionId)}">Publish…</button>
               <button type="button" class="hn-btn hn-btn--sm" data-testid="lifecycle-version-rollback" data-version-id="${escapeHtml(version.versionId)}">Roll back…</button>
             </div>
