@@ -199,11 +199,12 @@ export class EditorDraftSession {
       this.hooks.beforeMapSwitch(draftId);
       this.activeMap.next();
     }
+    const wasConflicted = this.#conflict;
     this.#binding = binding;
     this.#conflict = false;
     const observed = binding.identity?.generation ?? 0;
     if (switchesMap || (this.#held && observed > this.#held.generation)) this.#setHeld(undefined);
-    const reset = switchesMap || previous?.generation !== binding.identity?.generation;
+    const reset = switchesMap || wasConflicted || previous?.generation !== binding.identity?.generation;
     const attach = reset
       ? this.composition.resetBaseline.bind(this.composition)
       : this.composition.replaceState.bind(this.composition);
@@ -224,15 +225,15 @@ export class EditorDraftSession {
     const generation = this.authority.epoch.current;
     await this.#queue;
     const identity = binding?.identity;
-    // A hold alone does not stop an idle re-read: a newer generation is exactly how the hold ends.
-    if (!identity || binding !== this.#binding || this.#isPendingBesidesHold()) return false;
+    // A conflict or approval hold does not block an explicit reload: re-reading the server draft is how both recover.
+    if (!identity || binding !== this.#binding || this.#isBusyOrDirty()) return false;
     try {
       await this.hooks.attachEditorDraft(identity.draftId);
     } catch (error) {
-      if (!this.authority.epoch.isCurrent(generation) || this.#isPendingBesidesHold()) return false;
+      if (!this.authority.epoch.isCurrent(generation) || this.#isBusyOrDirty()) return false;
       throw error;
     }
-    return this.authority.epoch.isCurrent(generation) && !this.hooks.hasDirtyForm() && !this.#held;
+    return this.authority.epoch.isCurrent(generation) && !this.hooks.hasDirtyForm() && !this.#held && !this.#conflict;
   }
 
   async prepareTurn(): Promise<EditorDraftIdentity | undefined> {
@@ -245,8 +246,12 @@ export class EditorDraftSession {
     return this.identity;
   }
 
+  #isBusyOrDirty(): boolean {
+    return this.historyBusy || this.hooks.hasDirtyForm();
+  }
+
   #isPendingBesidesHold(): boolean {
-    return this.historyBusy || this.#conflict || this.hooks.hasDirtyForm();
+    return this.#isBusyOrDirty() || this.#conflict;
   }
 
   #requireAcceptable(generation: EpochToken, mayAccept: (() => void) | undefined): void {
