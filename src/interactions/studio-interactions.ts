@@ -119,6 +119,8 @@ export class StudioInteractionRuntime {
   #compiled: HonuaCompiledInteractions | undefined;
   /** Clauses a `setFilter` verb wrote, keyed `layerId` -> `interactionId` -> clause. Never published into the shared slice — that would be an action emitting an event. */
   readonly #verbFilters = new Map<string, Map<string, FilterClause>>();
+  /** Additional exploration filter keys owned by multi-clause controls (for example half-open date ranges). */
+  readonly #extraClauseIds = new Map<string, readonly string[]>();
   #appearance: StudioLayerAppearance = EMPTY_LAYER_APPEARANCE;
   #documentKey = "";
   #disposed = false;
@@ -175,10 +177,26 @@ export class StudioInteractionRuntime {
    * `undefined` clears the control's clause, which is what an "All" option
    * or a cleared date range means.
    */
-  public publishControlChange(controlId: string, clause: FilterClause | undefined): void {
+  public publishControlChange(controlId: string, clause: FilterClause | readonly FilterClause[] | undefined): void {
     if (this.#disposed) return;
-    if (clause === undefined) this.#controlChannel.clearFilter(controlId);
-    else this.#controlChannel.setFilter(controlId, clause);
+    const clauses = clause === undefined ? [] : Array.isArray(clause) ? clause : [clause];
+    const previousExtras = this.#extraClauseIds.get(controlId) ?? [];
+    if (clauses.length === 0) {
+      this.#extraClauseIds.delete(controlId);
+      this.#controlChannel.clearFilter(controlId);
+      for (const extraId of previousExtras) this.#controlChannel.clearFilter(extraId);
+      return;
+    }
+    const nextExtras = clauses.slice(1).map((_, offset) => `$honua:clause:${controlId}#${offset + 1}`);
+    if (nextExtras.length > 0) this.#extraClauseIds.set(controlId, nextExtras);
+    else this.#extraClauseIds.delete(controlId);
+    this.#controlChannel.setFilter(controlId, clauses[0]!);
+    for (let index = 0; index < nextExtras.length; index += 1) {
+      this.#controlChannel.setFilter(nextExtras[index]!, clauses[index + 1]!);
+    }
+    for (const extraId of previousExtras) {
+      if (!nextExtras.includes(extraId)) this.#controlChannel.clearFilter(extraId);
+    }
   }
 
   /** Convenience for an `opacity` control: publishes its value on the shared channel under {@link OPACITY_CLAUSE_FIELD}. */
@@ -186,9 +204,14 @@ export class StudioInteractionRuntime {
     this.publishControlChange(controlId, { field: OPACITY_CLAUSE_FIELD, operator: "=", value });
   }
 
-  /** The clause a control currently holds, so a re-render can show the control at its live value rather than its authored default. */
+  /** The primary clause a control currently holds, so a re-render can show the control at its live value rather than its authored default. */
   public clauseFor(controlId: string): FilterClause | undefined {
     return this.#controlsView.state.filters[controlId];
+  }
+
+  /** All clauses a control currently holds in exploration state (one for scalar controls, two for half-open date ranges). */
+  public clausesFor(controlId: string): readonly FilterClause[] {
+    return this.#clausesFrom(this.#controlsView.state.filters, controlId);
   }
 
   /**
@@ -200,14 +223,15 @@ export class StudioInteractionRuntime {
     const state = this.#controller.state;
     const summaries: TemporaryFilterSummary[] = [];
     for (const control of state.controls) {
-      const clause = this.clauseFor(control.id);
-      if (!clause || clause.field === OPACITY_CLAUSE_FIELD || !CONTROL_KIND_EMITS_CHANGE[control.kind]) continue;
+      if (!CONTROL_KIND_EMITS_CHANGE[control.kind]) continue;
+      const clauses = this.clausesFor(control.id).filter((clause) => clause.field !== OPACITY_CLAUSE_FIELD);
+      if (clauses.length === 0) continue;
       summaries.push({
         controlId: control.id,
         title: control.title ?? CONTROL_KIND_LABELS[control.kind],
         sourceIds: affectedSourceIds(state, control),
         layerIds: controlTargetLayers(state, control.sourceId),
-        label: describeFilterClause(clause),
+        label: clauses.map(describeFilterClause).join("; "),
       });
     }
     return summaries;
@@ -242,6 +266,7 @@ export class StudioInteractionRuntime {
     this.#unsubscribeSelection = undefined;
     this.#compiled?.dispose();
     this.#compiled = undefined;
+    this.#extraClauseIds.clear();
     this.#context.dispose();
   }
 
@@ -379,37 +404,14 @@ export class StudioInteractionRuntime {
     const sourceFilters: Record<string, FilterClause[]> = {};
 
     for (const control of state.controls) {
-      const clause = filters[control.id];
-      if (!clause) continue;
-      if (clause.field === OPACITY_CLAUSE_FIELD) {
-        for (const layerId of opacityTargets(state, control)) {
-          const value = typeof clause.value === "number" ? clause.value : Number(clause.value);
-          if (Number.isFinite(value)) opacity[layerId] = Math.min(Math.max(value, 0), 1);
-        }
+      const clauses = this.#clausesFrom(filters, control.id);
+      if (clauses.length === 0) continue;
+      if (clauses[0]!.field === OPACITY_CLAUSE_FIELD) {
+        applyOpacityControl({ state, control, clause: clauses[0]!, opacity });
         continue;
       }
       if (!CONTROL_KIND_EMITS_CHANGE[control.kind]) continue;
-      // Controls may name either a backing source or a layer alias. Resolve
-      // aliases once; unrelated explicit clause scopes never widen to widgets.
-      if (control.sourceId && controlTargetLayers(state, control.sourceId).length) {
-        const resolvedSource = compositionDataSource(state, control.sourceId);
-        const sources = resolvedSource ? [resolvedSource] : [];
-        for (const sourceId of sources) {
-          if (
-            clause.appliesTo?.length &&
-            !clause.appliesTo.includes(sourceId) &&
-            !clause.appliesTo.includes(control.sourceId)
-          )
-            continue;
-          sourceFilters[sourceId] ??= [];
-          sourceFilters[sourceId].push(clause.appliesTo?.length ? { ...clause, appliesTo: [sourceId] } : clause);
-        }
-      }
-      for (const layerId of controlTargetLayers(state, control.sourceId)) {
-        const list = perLayer.get(layerId) ?? [];
-        list.push(clause);
-        perLayer.set(layerId, list);
-      }
+      collectControlFilterClauses({ state, control, clauses, sourceFilters, perLayer });
     }
 
     for (const [layerId, clauses] of this.#verbFilters) {
@@ -429,6 +431,71 @@ export class StudioInteractionRuntime {
     if (appearanceEqual(next, this.#appearance)) return;
     this.#appearance = next;
     this.#options.onAppearanceChange?.(next);
+  }
+
+  #clausesFrom(filters: Readonly<Record<string, FilterClause>>, controlId: string): readonly FilterClause[] {
+    const primary = filters[controlId];
+    const clauses: FilterClause[] = primary ? [primary] : [];
+    for (const extraId of this.#extraClauseIds.get(controlId) ?? []) {
+      const extra = filters[extraId];
+      if (extra) clauses.push(extra);
+    }
+    return clauses;
+  }
+}
+
+function applyOpacityControl(input: {
+  readonly state: CompositionState;
+  readonly control: CompositionControl;
+  readonly clause: FilterClause;
+  readonly opacity: Record<string, number>;
+}): void {
+  const { state, control, clause, opacity } = input;
+  const value = typeof clause.value === "number" ? clause.value : Number(clause.value);
+  if (!Number.isFinite(value)) return;
+  const clamped = Math.min(Math.max(value, 0), 1);
+  for (const layerId of opacityTargets(state, control)) opacity[layerId] = clamped;
+}
+
+function collectControlFilterClauses(input: {
+  readonly state: CompositionState;
+  readonly control: CompositionControl;
+  readonly clauses: readonly FilterClause[];
+  readonly sourceFilters: Record<string, FilterClause[]>;
+  readonly perLayer: Map<string, FilterClause[]>;
+}): void {
+  const { state, control, clauses, sourceFilters, perLayer } = input;
+  const targets = controlTargetLayers(state, control.sourceId);
+  if (control.sourceId && targets.length > 0) {
+    const resolvedSource = compositionDataSource(state, control.sourceId);
+    if (resolvedSource) {
+      appendSourceClauses({ sourceFilters, sourceId: resolvedSource, controlSourceId: control.sourceId, clauses });
+    }
+  }
+  for (const layerId of targets) {
+    const list = perLayer.get(layerId) ?? [];
+    list.push(...clauses);
+    perLayer.set(layerId, list);
+  }
+}
+
+function appendSourceClauses(input: {
+  readonly sourceFilters: Record<string, FilterClause[]>;
+  readonly sourceId: string;
+  readonly controlSourceId: string;
+  readonly clauses: readonly FilterClause[];
+}): void {
+  const { sourceFilters, sourceId, controlSourceId, clauses } = input;
+  for (const clause of clauses) {
+    if (
+      clause.appliesTo?.length &&
+      !clause.appliesTo.includes(sourceId) &&
+      !clause.appliesTo.includes(controlSourceId)
+    ) {
+      continue;
+    }
+    sourceFilters[sourceId] ??= [];
+    sourceFilters[sourceId].push(clause.appliesTo?.length ? { ...clause, appliesTo: [sourceId] } : clause);
   }
 }
 

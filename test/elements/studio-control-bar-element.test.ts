@@ -408,6 +408,122 @@ describe("<honua-studio-control-bar>", () => {
       runtime.dispose();
     });
 
+    it("publishes a date range whose To bound includes the full end day and reads back the chosen day", async () => {
+      const controller = controllerWithParcels();
+      controller.apply({
+        name: "addControl",
+        control: { id: "period", kind: "filterDateRange", sourceId: "src-parcels", config: { field: "observed_at" } },
+      });
+      const rows = [
+        { featureId: 1, properties: { observed_at: "2024-01-04T23:59:59Z" } },
+        { featureId: 2, properties: { observed_at: "2024-01-05T00:00:00Z" } },
+        { featureId: 3, properties: { observed_at: "2024-01-05T18:30:00Z" } },
+        { featureId: 4, properties: { observed_at: "2024-01-05T23:59:59.999Z" } },
+        { featureId: 5, properties: { observed_at: "2024-01-05" } },
+        { featureId: 6, properties: { observed_at: "2024-01-06" } },
+        { featureId: 7, properties: { observed_at: "2024-01-06T00:00:00Z" } },
+      ];
+      const runtime = new StudioInteractionRuntime({ controller });
+      const element = mount(controller, { runtime });
+      const details: HonuaStudioControlChangeDetail[] = [];
+      element.addEventListener("honua-studio-control-change", (event) => {
+        details.push((event as CustomEvent<HonuaStudioControlChangeDetail>).detail);
+      });
+
+      const fromInput = query<HTMLInputElement>(element, "[data-testid='studio-control-date-from']")!;
+      const toInput = query<HTMLInputElement>(element, "[data-testid='studio-control-date-to']")!;
+      fromInput.value = "2024-01-05";
+      fromInput.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+      toInput.value = "2024-01-05";
+      toInput.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+      await flush();
+
+      expect(runtime.clausesFor("period")).toEqual([
+        { field: "observed_at", operator: ">=", value: "2024-01-05" },
+        { field: "observed_at", operator: "<", value: "2024-01-06" },
+      ]);
+      expect(runtime.appearance.filters.parcels).toEqual([
+        "all",
+        [">=", ["get", "observed_at"], "2024-01-05"],
+        ["<", ["get", "observed_at"], "2024-01-06"],
+      ]);
+      const filtered = filterWidgetRows(rows, runtime.appearance.sourceFilters?.["src-parcels"] ?? [], "src-parcels");
+      expect(filtered.ok && filtered.rows.map((row) => row.featureId)).toEqual([2, 3, 4, 5]);
+      expect(details.at(-1)?.value).toEqual(["2024-01-05", "2024-01-05"]);
+
+      element.refreshCamera();
+      expect(query<HTMLInputElement>(element, "[data-testid='studio-control-date-from']")?.value).toBe("2024-01-05");
+      expect(query<HTMLInputElement>(element, "[data-testid='studio-control-date-to']")?.value).toBe("2024-01-05");
+
+      // Rollover across leap day and year end stays exact on publish and read-back.
+      const leapFrom = query<HTMLInputElement>(element, "[data-testid='studio-control-date-from']")!;
+      const leapTo = query<HTMLInputElement>(element, "[data-testid='studio-control-date-to']")!;
+      leapFrom.value = "";
+      leapTo.value = "2024-02-29";
+      leapTo.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+      await flush();
+      expect(runtime.clausesFor("period")).toEqual([{ field: "observed_at", operator: "<", value: "2024-03-01" }]);
+      expect(runtime.appearance.filters.parcels).toEqual(["<", ["get", "observed_at"], "2024-03-01"]);
+      element.refreshCamera();
+      expect(query<HTMLInputElement>(element, "[data-testid='studio-control-date-from']")?.value).toBe("");
+      expect(query<HTMLInputElement>(element, "[data-testid='studio-control-date-to']")?.value).toBe("2024-02-29");
+
+      // Clearing via the exploration bar removes both range bounds cleanly.
+      const resetFrom = query<HTMLInputElement>(element, "[data-testid='studio-control-date-from']")!;
+      resetFrom.value = "2024-02-01";
+      resetFrom.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+      await flush();
+      query<HTMLButtonElement>(element, "[data-testid='studio-exploration-clear']")?.click();
+      await flush();
+      expect(runtime.clausesFor("period")).toEqual([]);
+      expect(runtime.appearance.filters.parcels).toBeUndefined();
+      expect(runtime.appearance.sourceFilters?.["src-parcels"]).toBeUndefined();
+      runtime.dispose();
+    });
+
+    it("publishes a timeSlider bound as < following day and reads back the chosen day", async () => {
+      const controller = controllerWithParcels();
+      controller.apply({
+        name: "addControl",
+        control: {
+          id: "timeline",
+          kind: "timeSlider",
+          sourceId: "src-parcels",
+          config: { field: "observed_at", from: "2024-01-01", to: "2024-01-10", stepDays: 1 },
+        },
+      });
+      const rows = [
+        { featureId: 1, properties: { observed_at: "2024-01-05T00:00:00Z" } },
+        { featureId: 2, properties: { observed_at: "2024-01-05T18:30:00Z" } },
+        { featureId: 3, properties: { observed_at: "2024-01-06" } },
+        { featureId: 4, properties: { observed_at: "2024-01-06T00:00:00Z" } },
+      ];
+      const runtime = new StudioInteractionRuntime({ controller });
+      const element = mount(controller, { runtime });
+      const details: HonuaStudioControlChangeDetail[] = [];
+      element.addEventListener("honua-studio-control-change", (event) => {
+        details.push((event as CustomEvent<HonuaStudioControlChangeDetail>).detail);
+      });
+
+      const slider = query<HTMLInputElement>(element, "[data-testid='studio-control-time-slider']")!;
+      slider.value = "4";
+      slider.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      await flush();
+
+      expect(runtime.clauseFor("timeline")).toEqual({ field: "observed_at", operator: "<", value: "2024-01-06" });
+      expect(runtime.appearance.filters.parcels).toEqual(["<", ["get", "observed_at"], "2024-01-06"]);
+      const filtered = filterWidgetRows(rows, runtime.appearance.sourceFilters?.["src-parcels"] ?? [], "src-parcels");
+      expect(filtered.ok && filtered.rows.map((row) => row.featureId)).toEqual([1, 2]);
+      expect(details.at(-1)?.value).toBe("2024-01-05");
+
+      element.refreshCamera();
+      const rerendered = query<HTMLInputElement>(element, "[data-testid='studio-control-time-slider']");
+      expect(rerendered?.value).toBe("4");
+      expect(rerendered?.getAttribute("aria-valuetext")).toBe("2024-01-05");
+      expect(query(element, "[data-testid='studio-control-time-slider-value']")?.textContent).toBe("2024-01-05");
+      runtime.dispose();
+    });
+
     it("publishes an opacity value that becomes paint, never a filter", async () => {
       const controller = controllerWithParcels();
       controller.apply({ name: "addControl", control: { id: "fade", kind: "opacity", sourceId: "parcels" } });

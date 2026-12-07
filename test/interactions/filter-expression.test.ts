@@ -99,6 +99,11 @@ describe("interactions/filter-expression", () => {
 });
 
 it("keeps ISO date bounds textual, admits finite negative numbers and rejects mixed or malformed ranges", () => {
+  expect(clauseToMaplibreFilter({ field: "code", operator: "<=", value: "2024-01-05" })).toEqual([
+    "<=",
+    ["get", "code"],
+    "2024-01-05",
+  ]);
   expect(clauseToMaplibreFilter({ field: "day", operator: "between", value: ["2026-01-01", "2026-01-03"] })).toEqual([
     "all",
     [">=", ["get", "day"], "2026-01-01"],

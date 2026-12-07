@@ -1,3 +1,4 @@
+import type { FilterClause } from "@honua/sdk-js/exploration";
 import type { CompositionController } from "../composition/controller.js";
 import type { CompositionControl, CompositionTarget } from "../composition/model.js";
 /**
@@ -616,23 +617,19 @@ export class HonuaStudioControlBarElement extends HonuaStudioElementBase {
   ): { html: string; status?: string } {
     const runtime = this.#interactions;
     if (!runtime) return { html: "", status: noRuntime("Date filter") };
-    const clause = runtime.clauseFor(control.id);
-    const range = Array.isArray(clause?.value) ? (clause?.value as unknown[]) : [];
+    const clauses = runtime.clausesFor(control.id);
     // Keep a half-open gesture visible through the shared-runtime rerender.
     // Otherwise entering From clears it before the user can enter To.
-    const lower = clause ? (clause.operator === ">=" ? clause.value : range[0]) : config.from;
-    const upper = clause ? (clause.operator === "<=" ? clause.value : range[1]) : config.to;
-    const from = typeof lower === "string" ? lower : "";
-    const to = typeof upper === "string" ? upper : "";
+    const bounds = clauses.length > 0 ? readDateRangeBounds(clauses) : { from: config.from ?? "", to: config.to ?? "" };
     return {
       html: `
         <div class="control-field control-field--range">
           <label class="control-label" for="from-${escapeHtml(control.id)}">From</label>
-          <input type="date" id="from-${escapeHtml(control.id)}" value="${escapeHtml(from)}"
+          <input type="date" id="from-${escapeHtml(control.id)}" value="${escapeHtml(bounds.from)}"
             data-action="date-from" data-control-id="${escapeHtml(control.id)}"
             data-testid="studio-control-date-from" />
           <label class="control-label" for="to-${escapeHtml(control.id)}">To</label>
-          <input type="date" id="to-${escapeHtml(control.id)}" value="${escapeHtml(to)}"
+          <input type="date" id="to-${escapeHtml(control.id)}" value="${escapeHtml(bounds.to)}"
             data-action="date-to" data-control-id="${escapeHtml(control.id)}"
             data-testid="studio-control-date-to" />
         </div>
@@ -650,8 +647,7 @@ export class HonuaStudioControlBarElement extends HonuaStudioElementBase {
     const end = Date.parse(`${config.to}T00:00:00Z`);
     const dayMs = 86_400_000;
     const steps = Math.max(Math.floor((end - start) / (dayMs * config.stepDays)), 1);
-    const clause = runtime.clauseFor(control.id);
-    const currentIso = typeof clause?.value === "string" ? clause.value : config.from;
+    const currentIso = readUpperIsoDay(runtime.clauseFor(control.id)) ?? config.from;
     const index = Math.min(
       Math.max(Math.round((Date.parse(`${currentIso}T00:00:00Z`) - start) / (dayMs * config.stepDays)), 0),
       steps,
@@ -870,22 +866,10 @@ export class HonuaStudioControlBarElement extends HonuaStudioElementBase {
         const root = this.shadowRoot;
         const from = root?.querySelector<HTMLInputElement>(`#from-${cssId(controlId)}`)?.value ?? "";
         const to = root?.querySelector<HTMLInputElement>(`#to-${cssId(controlId)}`)?.value ?? "";
-        if (!from && !to) {
-          runtime.publishControlChange(controlId, undefined);
-          this.#announce(control, undefined);
-          return;
-        }
-        // A half-open range is a legitimate thing to ask for, and `between`
-        // cannot express it — so an open end becomes the matching one-sided
-        // comparison rather than being silently completed with an invented bound.
-        const clause =
-          from && to
-            ? { field, operator: "between" as const, value: [from, to] }
-            : from
-              ? { field, operator: ">=" as const, value: from }
-              : { field, operator: "<=" as const, value: to };
-        runtime.publishControlChange(controlId, clause);
-        this.#announce(control, clause.value);
+        const clauses = dateRangeClauses(field, from, to);
+        const published = clauses.length === 0 ? undefined : clauses.length === 1 ? clauses[0] : clauses;
+        runtime.publishControlChange(controlId, published);
+        this.#announce(control, from && to ? [from, to] : from || to || undefined);
         return;
       }
       case "time-slider": {
@@ -895,7 +879,7 @@ export class HonuaStudioControlBarElement extends HonuaStudioElementBase {
         const index = Number(input.value);
         if (!field || !Number.isFinite(start) || !Number.isFinite(index)) return;
         const iso = new Date(start + index * (stepDays || 1) * 86_400_000).toISOString().slice(0, 10);
-        runtime.publishControlChange(controlId, { field, operator: "<=", value: iso });
+        runtime.publishControlChange(controlId, upperBoundDateClause(field, iso));
         this.#announce(control, iso);
       }
     }
@@ -1043,6 +1027,65 @@ function actionElement(event: Event, actions: readonly string[]): HTMLElement | 
     if (!(node instanceof HTMLElement)) continue;
     const action = node.dataset.action;
     if (action && actions.includes(action)) return node;
+  }
+  return undefined;
+}
+
+const ISO_DAY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function shiftIsoDay(isoDay: string, deltaDays: number): string | undefined {
+  const match = ISO_DAY_PATTERN.exec(isoDay);
+  if (!match) return undefined;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const base = new Date(Date.UTC(year, month - 1, day));
+  if (base.getUTCFullYear() !== year || base.getUTCMonth() !== month - 1 || base.getUTCDate() !== day) {
+    return undefined;
+  }
+  const shifted = new Date(Date.UTC(year, month - 1, day + deltaDays)).toISOString().slice(0, 10);
+  return ISO_DAY_PATTERN.test(shifted) ? shifted : undefined;
+}
+
+/** Expresses an inclusive end-of-day bound as `< following day` so full ISO timestamps on that day remain in range. */
+function upperBoundDateClause(field: string, isoDay: string): FilterClause {
+  const nextDay = shiftIsoDay(isoDay, 1);
+  return nextDay ? { field, operator: "<", value: nextDay } : { field, operator: "<=", value: isoDay };
+}
+
+function dateRangeClauses(field: string, from: string, to: string): readonly FilterClause[] {
+  const clauses: FilterClause[] = [];
+  if (from) clauses.push({ field, operator: ">=", value: from });
+  if (to) clauses.push(upperBoundDateClause(field, to));
+  return clauses;
+}
+
+function readDateRangeBounds(clauses: readonly FilterClause[]): { from: string; to: string } {
+  let from = "";
+  let to = "";
+  for (const clause of clauses) {
+    from = readLowerIsoDay(clause) ?? from;
+    to = readUpperIsoDay(clause) ?? to;
+  }
+  return { from, to };
+}
+
+function readLowerIsoDay(clause: FilterClause): string | undefined {
+  if (clause.operator === ">=" && typeof clause.value === "string") return clause.value;
+  if (clause.operator === "between" && Array.isArray(clause.value) && typeof clause.value[0] === "string") {
+    return clause.value[0];
+  }
+  return undefined;
+}
+
+function readUpperIsoDay(clause: FilterClause | undefined): string | undefined {
+  if (!clause) return undefined;
+  if (clause.operator === "<" && typeof clause.value === "string") {
+    return shiftIsoDay(clause.value, -1) ?? clause.value;
+  }
+  if (clause.operator === "<=" && typeof clause.value === "string") return clause.value;
+  if (clause.operator === "between" && Array.isArray(clause.value) && typeof clause.value[1] === "string") {
+    return clause.value[1];
   }
   return undefined;
 }

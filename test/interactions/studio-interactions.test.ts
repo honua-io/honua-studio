@@ -186,6 +186,56 @@ describe("interactions/StudioInteractionRuntime", () => {
     expect(runtime.appearance.filters.parcels).toEqual(["==", ["get", "district_id"], "HON"]);
     runtime.dispose();
   });
+
+  it("tracks multi-clause controls through appearance, summary, shrinking and clear", async () => {
+    const controller = controllerWithParcels();
+    controller.apply({
+      name: "addControl",
+      control: { id: "period", kind: "filterDateRange", sourceId: "src-parcels", config: { field: "day" } },
+    });
+    const runtime = new StudioInteractionRuntime({ controller });
+
+    runtime.publishControlChange("period", [
+      { field: "day", operator: ">=", value: "2024-01-05" },
+      { field: "day", operator: "<", value: "2024-01-06" },
+    ]);
+    await flush();
+
+    expect(runtime.clausesFor("period")).toEqual([
+      { field: "day", operator: ">=", value: "2024-01-05" },
+      { field: "day", operator: "<", value: "2024-01-06" },
+    ]);
+    expect(runtime.appearance.filters.parcels).toEqual([
+      "all",
+      [">=", ["get", "day"], "2024-01-05"],
+      ["<", ["get", "day"], "2024-01-06"],
+    ]);
+    expect(runtime.appearance.sourceFilters?.["src-parcels"]).toEqual([
+      { field: "day", operator: ">=", value: "2024-01-05" },
+      { field: "day", operator: "<", value: "2024-01-06" },
+    ]);
+    expect(runtime.temporaryFilterSummary()).toEqual([
+      {
+        controlId: "period",
+        title: "Date range",
+        sourceIds: ["src-parcels"],
+        layerIds: ["parcels"],
+        label: "day is at least 2024-01-05; day is below 2024-01-06",
+      },
+    ]);
+
+    runtime.publishControlChange("period", { field: "day", operator: "<", value: "2024-01-10" });
+    await flush();
+    expect(runtime.clausesFor("period")).toEqual([{ field: "day", operator: "<", value: "2024-01-10" }]);
+    expect(runtime.appearance.filters.parcels).toEqual(["<", ["get", "day"], "2024-01-10"]);
+
+    runtime.clearTemporaryFilter("period");
+    await flush();
+    expect(runtime.clausesFor("period")).toEqual([]);
+    expect(runtime.appearance.filters.parcels).toBeUndefined();
+    expect(runtime.appearance.sourceFilters?.["src-parcels"]).toBeUndefined();
+    runtime.dispose();
+  });
 });
 
 describe("source-scoped widget filter projection", () => {

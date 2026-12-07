@@ -672,7 +672,7 @@ it.each(
     const rows = [
       { id: 1, properties: { label: "N1", district: "North", day: "2026-01-01" } },
       { id: 2, properties: { label: "N2", district: "North", day: "2026-01-02" } },
-      { id: 3, properties: { label: "S3", district: "South", day: "2026-01-03" } },
+      { id: 3, properties: { label: "S3", district: "South", day: "2026-01-03T18:30:00Z" } },
       { id: 4, properties: { label: "S4", district: "South", day: "2026-01-04" } },
     ];
     const original = {
@@ -746,7 +746,7 @@ it.each(
     expect(labels()).toEqual(["N2"]);
     expect(
       JSON.stringify(view.projection?.mapPackage.mapSpec.layers.find((layer) => layer.id === "parcels")?.filter),
-    ).toContain("2026-01-03");
+    ).toContain('["<",["get","day"],"2026-01-04"]');
     gesture('[data-testid="studio-control-filter-select"]', "");
     await until(() => labels().join() === "N2,S3");
     expect(chart()).toEqual(["North: 1", "South: 1"]);
