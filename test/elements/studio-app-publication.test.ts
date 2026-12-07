@@ -217,4 +217,13 @@ describe("embedded workspace publication review", () => {
       expect(publish).not.toHaveBeenCalled();
     },
   );
+
+  it("deletes the active map via deleteContentItem and detaches the draft", async () => {
+    const { app, getDraft } = await mount();
+    getDraft.mockResolvedValue({ ...draft, family: "map" });
+    const del = vi.spyOn(StudioLifecycleClient.prototype, "deleteContentItem").mockResolvedValue(undefined);
+    await expect(app.deleteEditorItem()).resolves.toBeUndefined();
+    expect(del).toHaveBeenCalledExactlyOnceWith("map", "item");
+    await expect(app.listEditorVersions()).rejects.toThrow("Open a map draft");
+  });
 });

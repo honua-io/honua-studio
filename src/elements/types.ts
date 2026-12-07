@@ -296,6 +296,13 @@ export interface HonuaStudioOpenItemDetail {
   readonly packageKey: string;
 }
 
+/** `honua-studio-item-deleted` — dispatched by `<honua-studio-lifecycle-panel>` after a human-confirmed content item deletion succeeds. */
+export interface HonuaStudioItemDeletedDetail {
+  readonly itemId: string;
+  readonly family: string;
+  readonly packageKey?: string;
+}
+
 /**
  * `honua-studio-lifecycle-activity` — dispatched by
  * `<honua-studio-lifecycle-panel>` after every lifecycle
@@ -318,6 +325,7 @@ export interface HonuaStudioLifecycleActivityDetail extends StudioPublicationIde
     | "publish-requested"
     | "publish-rejected"
     | "rollback-requested"
+    | "item-deleted"
     | "error";
   readonly itemId?: string;
   readonly draftId?: string;

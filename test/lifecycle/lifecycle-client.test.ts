@@ -734,4 +734,29 @@ describe("lifecycle/lifecycle-client error mapping (fetch-mocked)", () => {
     expect(isStudioLifecycleGenerationConflict(error)).toBe(true);
     expect(error).toBeInstanceOf(StudioLifecycleConflictError);
   });
+
+  it("deleteContentItem sends DELETE /v1/studio/{kind}/{id} and propagates 409/404 errors", async () => {
+    const calls: { url: string; method?: string }[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      calls.push({ url: String(input), method: init?.method });
+      return jsonResponse(200, { success: true, message: "Studio map deleted." });
+    };
+    const c = new StudioLifecycleClient({ baseUrl: "/api", fetchImpl });
+    await expect(c.deleteContentItem("map", "item-42")).resolves.toBeUndefined();
+    expect(calls).toEqual([{ url: "/api/v1/studio/map/item-42", method: "DELETE" }]);
+
+    const conflictClient = new StudioLifecycleClient({
+      baseUrl: "/api",
+      fetchImpl: async () =>
+        jsonResponse(
+          409,
+          { type: "https://honua.io/problems/conflict", title: "Conflict", status: 409, detail: "Still referenced." },
+          "application/problem+json",
+        ),
+    });
+    await expect(conflictClient.deleteContentItem("map", "item-42")).rejects.toMatchObject({
+      status: 409,
+      message: "Still referenced.",
+    });
+  });
 });

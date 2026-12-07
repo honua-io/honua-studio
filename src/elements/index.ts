@@ -46,6 +46,7 @@ export type {
   HonuaStudioErrorDetail,
   HonuaStudioGpActivityDetail,
   HonuaStudioGpAddOutputDetail,
+  HonuaStudioItemDeletedDetail,
   HonuaStudioLifecycleActivityDetail,
   HonuaStudioNavigateDetail,
   HonuaStudioOpenItemDetail,

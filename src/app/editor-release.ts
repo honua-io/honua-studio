@@ -180,6 +180,18 @@ export class EditorRelease {
     });
   }
 
+  /** Permanently delete the active content item, its drafts, and saved versions, then detach the editor draft. */
+  deleteItem(): Promise<void> {
+    return this.#withLifecycle(async ({ client, identity, current }) => {
+      const draft = await client.getDraft(identity.draftId);
+      current();
+      await client.deleteContentItem(draft.family, draft.itemId);
+      current();
+      this.drafts.detach();
+      this.drafts.announce();
+    });
+  }
+
   /** A retried release must reuse its original command ID and settings. */
   #pinSubmission(
     state: PublicationReview,

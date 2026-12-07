@@ -43,17 +43,26 @@ export function renderContent(root: HTMLElement, auth: AuthSession, releaseView:
   panel.auth = auth;
   panelSlot.appendChild(panel);
 
-  function showBrowser(): void {
-    if (!browserSlot || !panelSlot) return;
+  wireContentNavigation({ browser, panel, browserSlot, panelSlot, releaseView });
+}
+
+interface ContentNavigationWiring {
+  readonly browser: HonuaStudioContentBrowserElement;
+  readonly panel: HonuaStudioLifecyclePanelElement;
+  readonly browserSlot: HTMLElement;
+  readonly panelSlot: HTMLElement;
+  readonly releaseView: () => boolean;
+}
+
+function wireContentNavigation({ browser, panel, browserSlot, panelSlot, releaseView }: ContentNavigationWiring): void {
+  const showBrowser = (): void => {
     browserSlot.hidden = false;
     panelSlot.hidden = true;
-  }
-
-  function showPanel(): void {
-    if (!browserSlot || !panelSlot) return;
+  };
+  const showPanel = (): void => {
     browserSlot.hidden = true;
     panelSlot.hidden = false;
-  }
+  };
 
   panelSlot.querySelector('[data-testid="content-route-back"]')?.addEventListener("click", () => {
     if (!releaseView()) return;
@@ -70,6 +79,12 @@ export function renderContent(root: HTMLElement, auth: AuthSession, releaseView:
     }
     panel.itemId = detail.itemId;
     panel.draftId = detail.draftId;
+    panel.family = detail.family;
     showPanel();
+  });
+
+  panel.addEventListener("honua-studio-item-deleted", () => {
+    showBrowser();
+    browser.refresh();
   });
 }
