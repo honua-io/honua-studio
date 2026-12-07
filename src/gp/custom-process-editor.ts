@@ -1,7 +1,51 @@
-import { ArtifactImportTracker, type ProcessImportReceipt, importedDataset } from "./artifact-import.js";
+import {
+  ArtifactImportTracker,
+  IMPORT_LOAD_MODES,
+  IMPORT_TARGET_EXISTS_CODE,
+  type ImportLoadMode,
+  type ProcessImportReceipt,
+  importedDataset,
+} from "./artifact-import.js";
 import type { ArtifactImportSource, ImportAuthority, ImportedProcessDataset } from "./artifact-import.js";
 import { describeImportFailure, failedImportResult, refusedImport } from "./import-failure.js";
-export type { ImportedProcessDataset, ProcessImportReceipt } from "./artifact-import.js";
+export { IMPORT_LOAD_MODES, IMPORT_TARGET_EXISTS_CODE } from "./artifact-import.js";
+export type { ImportLoadMode, ImportedProcessDataset, ProcessImportReceipt } from "./artifact-import.js";
+export interface ArtifactImportTarget {
+  readonly tableName: string;
+  readonly loadMode?: ImportLoadMode;
+}
+
+interface NormalizedImportTarget {
+  readonly tableName: string;
+  readonly loadMode: ImportLoadMode;
+}
+
+function normalizeImportTarget(target: string | ArtifactImportTarget): NormalizedImportTarget {
+  const tableName = typeof target === "string" ? target : target.tableName;
+  const loadMode = typeof target === "string" ? "CreateOnly" : (target.loadMode ?? "CreateOnly");
+  if (!IMPORT_LOAD_MODES.includes(loadMode)) {
+    throw new Error("LoadMode must be CreateOnly, Append or Replace.");
+  }
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(tableName)) {
+    throw new Error(
+      "Enter a dataset table name using letters, numbers and underscores, starting with a letter or underscore.",
+    );
+  }
+  return { tableName, loadMode };
+}
+
+function buildImportForm(
+  uploadId: string,
+  content: ArrayBuffer,
+  metadata: { readonly fileName: string; readonly tableName: string; readonly loadMode: ImportLoadMode },
+): FormData {
+  const form = new FormData();
+  form.set("UploadId", uploadId);
+  form.set("File", new Blob([content]), metadata.fileName);
+  form.set("TableName", metadata.tableName);
+  form.set("LoadMode", metadata.loadMode);
+  return form;
+}
 export interface LocalSourceFile {
   readonly path: string;
   readonly content: string;
@@ -305,13 +349,10 @@ export class LocalProcessEditor {
   async importArtifact(
     receipt: LocalRunReceipt,
     artifactPath: string,
-    tableName: string,
+    target: string | ArtifactImportTarget,
   ): Promise<ProcessImportReceipt> {
     if (receipt.status !== "succeeded") throw new Error("Only successful run artifacts may be imported.");
-    if (!/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(tableName))
-      throw new Error(
-        "Enter a dataset table name using letters, numbers and underscores, starting with a letter or underscore.",
-      );
+    const { tableName, loadMode } = normalizeImportTarget(target);
     const artifact = receipt.artifacts?.find((item) => item.path === artifactPath);
     if (!artifact || !/\.(?:geojson|json|gpkg|fgb|parquet|csv)$/i.test(artifact.path))
       throw new Error("Select a supported geospatial artifact.");
@@ -327,22 +368,42 @@ export class LocalProcessEditor {
       sha256: artifact.sha256,
       bytes: artifact.bytes,
       tableName,
+      loadMode,
     };
     const retained = await imports.reconcile(source, authority);
     if (retained) return retained;
-    const capacity = this.options.maxArtifactUploadBytes;
-    if (typeof capacity !== "number" || !Number.isSafeInteger(capacity) || capacity <= 0 || artifact.bytes > capacity) {
-      return {
-        status: "unsupported",
-        message:
-          typeof capacity === "number" && Number.isSafeInteger(capacity) && capacity > 0
-            ? `This output contains ${artifact.bytes} bytes; this host accepts files up to ${capacity} bytes. A resumable import route is required. No artifact bytes were downloaded or uploaded.`
-            : "This host has not declared its artifact import capacity. A verified transport or resumable import route is required before artifact bytes can be downloaded or uploaded.",
-      };
-    }
+    const unsupported = this.#capacityReceipt(artifact.bytes);
+    if (unsupported) return unsupported;
     imports.assertAuthority(authority);
+    const content = await this.#downloadVerifiedArtifact(receipt.runId, artifact);
+    imports.assertAuthority(authority);
+    const upload = imports.reserve(source, authority);
+    const form = buildImportForm(imports.uploadId(upload), content, {
+      fileName: artifactPath.split("/").at(-1)!,
+      tableName,
+      loadMode,
+    });
+    return this.#submitUpload({ imports, upload, source, form });
+  }
+  #capacityReceipt(bytes: number): ProcessImportReceipt | undefined {
+    const capacity = this.options.maxArtifactUploadBytes;
+    if (typeof capacity === "number" && Number.isSafeInteger(capacity) && capacity > 0 && bytes <= capacity) {
+      return undefined;
+    }
+    return {
+      status: "unsupported",
+      message:
+        typeof capacity === "number" && Number.isSafeInteger(capacity) && capacity > 0
+          ? `This output contains ${bytes} bytes; this host accepts files up to ${capacity} bytes. A resumable import route is required. No artifact bytes were downloaded or uploaded.`
+          : "This host has not declared its artifact import capacity. A verified transport or resumable import route is required before artifact bytes can be downloaded or uploaded.",
+    };
+  }
+  async #downloadVerifiedArtifact(
+    runId: string,
+    artifact: { readonly path: string; readonly bytes: number; readonly sha256: string },
+  ): Promise<ArrayBuffer> {
     const response = await this.#fetch(
-      `local/runs/${encodeURIComponent(receipt.runId)}/artifacts/${artifactPath.split("/").map(encodeURIComponent).join("/")}`,
+      `local/runs/${encodeURIComponent(runId)}/artifacts/${artifact.path.split("/").map(encodeURIComponent).join("/")}`,
     );
     const content = await this.#boundedArtifact(response, artifact.bytes);
     const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", content)), (byte) =>
@@ -350,13 +411,7 @@ export class LocalProcessEditor {
     ).join("");
     if (content.byteLength !== artifact.bytes || digest !== artifact.sha256)
       throw new Error("Artifact content no longer matches the immutable receipt.");
-    imports.assertAuthority(authority);
-    const upload = imports.reserve(source, authority);
-    const form = new FormData();
-    form.set("UploadId", imports.uploadId(upload));
-    form.set("File", new Blob([content]), artifactPath.split("/").at(-1)!);
-    form.set("TableName", tableName);
-    return this.#submitUpload({ imports, upload, source, form });
+    return content;
   }
   async #submitUpload({ imports, upload, source, form }: UploadAttempt): Promise<ProcessImportReceipt> {
     let response: Response;

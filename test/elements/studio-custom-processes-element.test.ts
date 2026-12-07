@@ -199,3 +199,91 @@ it("shows large fixture metadata read-only without placing fixture bytes in the 
   element.client = {} as LocalProcessEditor;
   expect(element.shadowRoot!.textContent).not.toContain(file.path);
 });
+
+it("offers Append and Replace actions when import fails with import.target_exists and retries with chosen LoadMode", async () => {
+  const succeededRun = {
+    projectId: identity.projectId,
+    snapshotId: "e".repeat(32),
+    snapshotDigest: identity.sourceDigest,
+    image: identity.image,
+    runId: "f".repeat(32),
+    status: "succeeded" as const,
+    artifacts: [{ path: "out/points.geojson", bytes: 42, sha256: "1".repeat(64) }],
+  };
+  const importArtifact = vi
+    .fn()
+    .mockResolvedValueOnce({
+      status: "failed",
+      code: "import.target_exists",
+      message: "A table with this name already exists.",
+    })
+    .mockResolvedValueOnce({
+      status: "completed",
+      dataset: { tableName: "points", physicalTableName: "imported_points", schema: "honua_data" },
+    })
+    .mockResolvedValueOnce({
+      status: "failed",
+      code: "import.target_exists",
+      message: "A table with this name already exists.",
+    })
+    .mockResolvedValueOnce({
+      status: "completed",
+      dataset: { tableName: "points", physicalTableName: "imported_points", schema: "honua_data" },
+    });
+
+  const element = document.createElement("honua-studio-custom-processes") as HonuaStudioCustomProcessesElement;
+  element.client = {
+    bind: async () => identity,
+    project: async () => project,
+    identity: async () => identity,
+    run: async () => succeededRun,
+    importArtifact,
+  } as unknown as LocalProcessEditor;
+  document.body.append(element);
+
+  click(element, "load");
+  await vi.waitFor(() => expect(element.shadowRoot!.querySelector("textarea")!.value).toBe("original source"));
+  click(element, "run");
+  await vi.waitFor(() =>
+    expect(element.shadowRoot!.querySelector<HTMLSelectElement>("[data-artifact]")!.value).toBe("out/points.geojson"),
+  );
+
+  const tableInput = element.shadowRoot!.querySelector<HTMLInputElement>('[data-field="table"]')!;
+  tableInput.value = "points";
+  tableInput.dispatchEvent(new Event("input", { bubbles: true }));
+
+  click(element, "import");
+  await vi.waitFor(() =>
+    expect(element.shadowRoot!.querySelector<HTMLElement>("[data-target-exists]")!.hidden).toBe(false),
+  );
+  expect(importArtifact).toHaveBeenNthCalledWith(1, succeededRun, "out/points.geojson", {
+    tableName: "points",
+    loadMode: "CreateOnly",
+  });
+
+  click(element, "import-replace");
+  await vi.waitFor(() =>
+    expect(element.shadowRoot!.querySelector<HTMLElement>("[data-target-exists]")!.hidden).toBe(true),
+  );
+  expect(importArtifact).toHaveBeenNthCalledWith(2, succeededRun, "out/points.geojson", {
+    tableName: "points",
+    loadMode: "Replace",
+  });
+
+  const loadModeSelect = element.shadowRoot!.querySelector<HTMLSelectElement>("[data-load-mode]")!;
+  loadModeSelect.value = "CreateOnly";
+  loadModeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+  click(element, "import");
+  await vi.waitFor(() =>
+    expect(element.shadowRoot!.querySelector<HTMLElement>("[data-target-exists]")!.hidden).toBe(false),
+  );
+
+  click(element, "import-append");
+  await vi.waitFor(() =>
+    expect(element.shadowRoot!.querySelector<HTMLElement>("[data-target-exists]")!.hidden).toBe(true),
+  );
+  expect(importArtifact).toHaveBeenNthCalledWith(4, succeededRun, "out/points.geojson", {
+    tableName: "points",
+    loadMode: "Append",
+  });
+});
