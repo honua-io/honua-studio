@@ -2,6 +2,7 @@ import type { CompositionController } from "../composition/controller.js";
 import { compositionTargetKey } from "../composition/model.js";
 import { captureFocus, restoreFocus } from "../elements/base-element.js";
 import type { HonuaStudioCanvasElement } from "../elements/studio-canvas-element.js";
+import type { HonuaStudioCommandOutcome } from "../elements/types.js";
 import type { MapStyleField } from "../styles/map-style-edit.js";
 import {
   type DesignConsumer,
@@ -17,6 +18,7 @@ export interface DesignInspectorOptions {
   readonly canvas?: HonuaStudioCanvasElement;
   readonly describeSource: (id: string, signal: AbortSignal) => Promise<readonly MapStyleField[]>;
   readonly select: (consumer: DesignConsumer, relationshipId?: string) => void;
+  readonly removeLayer?: (layerId: string) => Promise<HonuaStudioCommandOutcome>;
   readonly close: () => void;
 }
 
@@ -31,6 +33,7 @@ export class DesignInspectorPanel {
   readonly #requests = new Map<string, AbortController>();
   readonly #unsubscribe: () => void;
   #disposed = false;
+  #actionMessage: string | undefined;
 
   constructor(options: DesignInspectorOptions) {
     this.#options = options;
@@ -144,8 +147,31 @@ export class DesignInspectorPanel {
       this.refresh();
       return;
     }
+    if (action === "remove-layer" && button.dataset.layerId) {
+      void this.#removeLayer(button.dataset.layerId, button);
+      return;
+    }
     const consumer = this.#consumers().find((entry) => entry.ref === button.dataset.ref);
     if (consumer) this.#options.select(consumer, button.dataset.relationship);
+  }
+
+  async #removeLayer(layerId: string, button: HTMLButtonElement): Promise<void> {
+    const removeLayer = this.#options.removeLayer;
+    if (!removeLayer) return;
+    button.disabled = true;
+    this.#actionMessage = undefined;
+    try {
+      const outcome = await removeLayer(layerId);
+      if (this.#disposed) return;
+      this.#actionMessage = outcome.ok
+        ? `Removed layer ${layerId}.`
+        : (outcome.reason ?? "The layer could not be removed.");
+      this.refresh();
+    } catch (error) {
+      if (this.#disposed) return;
+      this.#actionMessage = error instanceof Error ? error.message : String(error);
+      this.refresh();
+    }
   }
 
   #render(consumers: readonly DesignConsumer[]): void {
@@ -177,7 +203,7 @@ export class DesignInspectorPanel {
       <p>Inspecting the current draft. Select an object or follow a connection to use it in the shared conversation.</p>
       <h3>Sources and field consumers</h3>
       <p>Map requests use pages of up to 2,000 features and a 32-page preview bound; tables and charts use loaded bounded rows (default 500). Counts describe loaded rows, never complete-dataset totals. Table paging does not request the full source.</p>
-      <p role="status" aria-live="polite">${[...this.#metadata.values()].filter((description) => description.status === "ready").length} of ${sources.length} source field descriptions available.</p>
+      <p role="status" aria-live="polite">${[...this.#metadata.values()].filter((description) => description.status === "ready").length} of ${sources.length} source field descriptions available.${this.#actionMessage ? ` ${escapeHtml(this.#actionMessage)}` : ""}</p>
       ${sources
         .map((source) => {
           const description = this.#metadata.get(source);
@@ -227,7 +253,11 @@ export class DesignInspectorPanel {
     const outgoing = connections
       .filter((connection) => connection.from === entry.ref)
       .map((connection) => connection.id);
-    return `<li>${follow(entry.ref)}<p>Fields used: ${entry.fields.map(escapeHtml).join(", ") || "No explicit data fields"}. ${missing.length ? `Unavailable fields: ${missing.map(escapeHtml).join(", ")}.` : ""}${entry.sourceReference && !entry.sourceId ? `Unresolved or ambiguous source reference: ${escapeHtml(entry.sourceReference)}.` : ""} ${escapeHtml(entry.note ?? "")}</p>
+    const removeButton =
+      entry.target.kind === "layer" && this.#options.removeLayer
+        ? ` <button type="button" data-action="remove-layer" data-layer-id="${escapeHtml(entry.target.id)}" aria-label="Remove layer ${escapeHtml(entry.title)}">Remove layer</button>`
+        : "";
+    return `<li>${follow(entry.ref)}${removeButton}<p>Fields used: ${entry.fields.map(escapeHtml).join(", ") || "No explicit data fields"}. ${missing.length ? `Unavailable fields: ${missing.map(escapeHtml).join(", ")}.` : ""}${entry.sourceReference && !entry.sourceId ? `Unresolved or ambiguous source reference: ${escapeHtml(entry.sourceReference)}.` : ""} ${escapeHtml(entry.note ?? "")}</p>
       ${layerStatus ? `<p>Map rendering unavailable: ${escapeHtml(layerStatus)}</p>` : ""}
       <p>Authored constraints: ${entry.constraints.map((filter) => `<code>${escapeHtml(filter)}</code>`).join("; ") || "None in the available canonical style"}.</p>
       <p>Incoming: ${incoming.map(escapeHtml).join(", ") || "none"}. Outgoing: ${outgoing.map(escapeHtml).join(", ") || "none"}.</p>

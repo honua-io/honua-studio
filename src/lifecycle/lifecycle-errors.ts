@@ -65,11 +65,15 @@ export class StudioLifecycleError extends Error {
   }
 }
 
-/** 409 on `PUT /package-drafts/{draftId}` (or a save-as-version that raced a concurrent update) — the caller should reload the draft and retry. */
+/** 409 on `PUT /package-drafts/{draftId}` (or a save-as-version / duplicate draft key) — the caller should reload or pick another key. */
 export class StudioLifecycleConflictError extends StudioLifecycleError {
   public constructor(
     message: string,
-    options: { readonly status?: number; readonly problem?: StudioProblemDetails } = {},
+    options: {
+      readonly status?: number;
+      readonly problem?: StudioProblemDetails;
+      readonly createDraftRejected?: boolean;
+    } = {},
   ) {
     super("generation-conflict", message, options);
     this.name = "StudioLifecycleConflictError";

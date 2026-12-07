@@ -11,7 +11,7 @@ import {
   type StudioAiTranscriptSigningManifest,
   StudioAiTranscriptVerifier,
 } from "@honua/studio-agent-sdk/agent-tools";
-import { historyShortcutAction } from "../app/composition-editor.js";
+import { historyShortcutAction, isEditableEventTarget } from "../app/composition-editor.js";
 import type { DesignRelationship } from "../app/design-inspector-host.js";
 import type { EditorStyleProviderOptions } from "../app/editor-authority.js";
 import type { EditorDraftIdentity } from "../app/editor-draft-session.js";
@@ -236,6 +236,14 @@ export class HonuaStudioAppElement extends HonuaStudioElementBase {
     options?: { readonly isCurrent?: () => boolean },
   ): Promise<HonuaStudioCommandOutcome> {
     return this.#editor.addPublishedLayer(layer, options);
+  }
+
+  /** Remove a layer from the active map through the authoritative draft pipeline. */
+  public removeLayer(
+    layerId: string,
+    options?: { readonly isCurrent?: () => boolean },
+  ): Promise<HonuaStudioCommandOutcome> {
+    return this.#editor.dispatch([{ name: "removeLayer", target: { kind: "layer", id: layerId } }], options);
   }
 
   /** Undo/redo in the authoritative draft before advancing the visible history. */
@@ -496,9 +504,25 @@ export class HonuaStudioAppElement extends HonuaStudioElementBase {
 
   #applyHistoryShortcut(event: KeyboardEvent): void {
     const action = historyShortcutAction(event);
-    if (!action || !(action === "undo" ? this.composition.canUndo() : this.composition.canRedo())) return;
+    if (action) {
+      if (!(action === "undo" ? this.composition.canUndo() : this.composition.canRedo())) return;
+      event.preventDefault();
+      void this.applyHistoryAction(action);
+      return;
+    }
+    if (
+      event.key !== "Delete" ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      this.hasUnsavedStyleChanges ||
+      isEditableEventTarget(event)
+    )
+      return;
+    const selected = this.composition.selection;
+    if (selected.length !== 1 || selected[0]?.kind !== "layer") return;
     event.preventDefault();
-    void this.applyHistoryAction(action);
+    void this.removeLayer(selected[0].id);
   }
 
   /** The panel's draft is the one on screen. Attach it before opening, and leave a dirty editor in place. */

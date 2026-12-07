@@ -195,6 +195,7 @@ export class HonuaStudioCanvasElement extends HonuaStudioElementBase {
     if (this.#commandDispatch === dispatch) return;
     this.#commandDispatch = dispatch;
     this.#syncWidgetDeck();
+    this.#syncReadout();
   }
 
   /**
@@ -856,7 +857,7 @@ export class HonuaStudioCanvasElement extends HonuaStudioElementBase {
               selectionKeys,
               state.pins.some((pin) => targetMatches(pin, "layer", layer.id)),
               unresolved.get(layer.id),
-            ),
+            ) + (this.#commandDispatch ? renderRemoveLayerButton(layer) : ""),
         )}
         ${renderViewSection(state.view)}
         ${renderSection(
@@ -915,6 +916,45 @@ export class HonuaStudioCanvasElement extends HonuaStudioElementBase {
         },
         { signal },
       );
+      if (row.dataset.targetKind === "layer" && this.#commandDispatch) {
+        row.addEventListener(
+          "keydown",
+          (event) => {
+            if (event.key !== "Delete" && event.key !== "Backspace") return;
+            const id = row.dataset.targetId;
+            if (!id) return;
+            event.preventDefault();
+            void this.#removeLayer(id);
+          },
+          { signal },
+        );
+      }
+    }
+    for (const button of root.querySelectorAll<HTMLButtonElement>("[data-remove-layer-id]")) {
+      button.addEventListener(
+        "click",
+        () => {
+          const id = button.dataset.removeLayerId;
+          if (id) void this.#removeLayer(id, button);
+        },
+        { signal },
+      );
+    }
+  }
+
+  async #removeLayer(layerId: string, button?: HTMLButtonElement): Promise<void> {
+    const dispatch = this.#commandDispatch;
+    if (!dispatch) return;
+    if (button) button.disabled = true;
+    try {
+      const outcome = await dispatch([{ name: "removeLayer", target: { kind: "layer", id: layerId } }]);
+      if (!outcome.ok) {
+        this.dispatchTypedEvent("honua-studio-error", {
+          message: outcome.reason ?? "The layer could not be removed.",
+        });
+      }
+    } finally {
+      if (button?.isConnected) button.disabled = false;
     }
   }
 }
@@ -976,6 +1016,11 @@ function renderLayerRow(
     .filter((part): part is string => Boolean(part))
     .join(" · ");
   return renderRow("layer", layer.id, layer.title ?? layer.id, detail, selected, pinned, unresolvedReason);
+}
+
+function renderRemoveLayerButton(layer: CompositionLayer): string {
+  const label = layer.title ?? layer.id;
+  return `<button type="button" class="hn-btn hn-btn--sm" data-testid="studio-canvas-remove-layer" data-remove-layer-id="${escapeHtml(layer.id)}" aria-label="Remove layer ${escapeHtml(label)}">Remove</button>`;
 }
 
 function renderWidgetRow(widget: CompositionWidget, selectionKeys: Set<string>, pinned: boolean): string {

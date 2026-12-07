@@ -36,6 +36,7 @@ export interface MapStyleEditorOptions {
   readonly onPreview: (style: MapStyleDocument | undefined) => void;
   readonly onDirty: (dirty: boolean) => void;
   readonly onSave: (style: MapStyleDocument) => Promise<MapStyleDocument>;
+  readonly onSaved?: () => void;
   readonly onDiscard: () => Promise<MapStyleDocument>;
   readonly scope: MapStyleEditorScope;
   readonly layers?: readonly MapStyleLayerOwner[];
@@ -113,6 +114,7 @@ export class MapStyleEditor {
   #dirty = false;
   #busy = false;
   #invalid: string | undefined;
+  #savedNotice: string | undefined;
   readonly #appliedThematics = new Map<string, AppliedThematicBinding>();
   readonly #legend = new ThematicLegendPreview();
   #thematic: ThematicControls | undefined;
@@ -166,6 +168,7 @@ export class MapStyleEditor {
     });
     this.#status = document.createElement("p");
     this.#status.setAttribute("role", "status");
+    this.#status.setAttribute("aria-live", "polite");
     this.#frame = document.createElement("iframe");
     this.#frame.title = "Maputnik visual map style editor";
     this.#frame.setAttribute("sandbox", "allow-scripts");
@@ -200,6 +203,7 @@ export class MapStyleEditor {
   }
   observeSavedDocument(style: MapStyleDocument): void {
     if (this.#dirty || this.#busy) return;
+    if (canonicalCompositionJson(this.#baseline) !== canonicalCompositionJson(style)) this.#savedNotice = undefined;
     this.#baseline = structuredClone(style);
     this.#candidate = this.#baseline;
     this.#appliedThematics.clear();
@@ -321,9 +325,10 @@ export class MapStyleEditor {
       pendingThematic || canonicalCompositionJson(this.#baseline) !== canonicalCompositionJson(this.#candidate),
     );
     if (this.#invalid) this.#save.disabled = true;
+    if (this.#dirty) this.#savedNotice = undefined;
     this.#status.textContent = this.#dirty
       ? "Unsaved visual edits. Preview only."
-      : "Map style matches the saved draft.";
+      : (this.#savedNotice ?? "Map style matches the saved draft.");
     this.#options.onPreview(this.#dirty ? this.#candidate : undefined);
   }
   save(): Promise<void> {
@@ -375,10 +380,12 @@ export class MapStyleEditor {
       this.#load();
       this.#setDirty(false);
       this.#options.onPreview(undefined);
-      this.#status.textContent =
+      this.#savedNotice =
         this.#options.scope.kind === "shared-style"
           ? "Shared style saved; canonical readback loaded."
           : "Map style saved to the authorized draft.";
+      this.#status.textContent = this.#savedNotice;
+      this.#options.onSaved?.();
     } catch (error) {
       this.#error(error);
     } finally {
@@ -396,6 +403,7 @@ export class MapStyleEditor {
       this.#candidate = this.#baseline;
       this.#appliedThematics.clear();
       this.#invalid = undefined;
+      this.#savedNotice = undefined;
       this.#setDirty(false);
       this.#options.onPreview(undefined);
       this.#load();
