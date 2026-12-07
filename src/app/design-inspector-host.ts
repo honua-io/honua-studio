@@ -5,6 +5,7 @@ import type { DesignConsumer } from "../design/design-inventory.js";
 import type { HonuaStudioCanvasElement } from "../elements/studio-canvas-element.js";
 import { runtimeMcpBaseUrl } from "../runtime-config.js";
 import type { MapStyleField } from "../styles/map-style-edit.js";
+import type { CompositionEditor } from "./composition-editor.js";
 import type { EditorAuthority } from "./editor-authority.js";
 import type { EditorDraftSession } from "./editor-draft-session.js";
 import { sourceStyleProvider } from "./runtime-clients.js";
@@ -27,6 +28,7 @@ export interface DesignInspectorHostOptions {
   readonly drafts: EditorDraftSession;
   readonly catalog: SourceCatalog;
   readonly composition: CompositionController;
+  readonly editor?: CompositionEditor;
   readonly chrome: ShellChrome;
   readonly children: StudioAppChildren;
 }
@@ -99,6 +101,15 @@ export class DesignInspectorHost {
       canvas: scope.canvas,
       describeSource: (sourceId, signal) => this.#describeSource(scope, sourceId, signal),
       select: (consumer, interactionId) => this.#select(consumer, interactionId),
+      ...(this.options.editor
+        ? {
+            removeLayer: (layerId) =>
+              this.options.editor!.dispatch([{ name: "removeLayer", target: { kind: "layer", id: layerId } }], {
+                isCurrent: () =>
+                  authority.epoch.isCurrent(scope.generation) && scope.draftId === drafts.identity?.draftId,
+              }),
+          }
+        : {}),
       close: () => {
         this.options.host.closeDesignInspector();
         this.options.chrome.focus(TOGGLE);

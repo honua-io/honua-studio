@@ -10,6 +10,7 @@ export interface CatalogDataset {
   title: string;
   protocol: string;
   geometryType: string;
+  bbox?: readonly [number, number, number, number];
   locator?: Readonly<Record<string, unknown>>;
 }
 
@@ -123,6 +124,40 @@ function readLayerIndex(
   return Number.isSafeInteger(record[key]) && Number(record[key]) >= 0 ? Number(record[key]) : conflicting;
 }
 
+function validWgs84Bbox(
+  minX: unknown,
+  minY: unknown,
+  maxX: unknown,
+  maxY: unknown,
+): readonly [number, number, number, number] | undefined {
+  if (
+    typeof minX !== "number" ||
+    typeof minY !== "number" ||
+    typeof maxX !== "number" ||
+    typeof maxY !== "number" ||
+    !Number.isFinite(minX) ||
+    !Number.isFinite(minY) ||
+    !Number.isFinite(maxX) ||
+    !Number.isFinite(maxY)
+  )
+    return undefined;
+  if (minX < -180 || maxX > 180 || minY < -90 || maxY > 90 || minX > maxX || minY > maxY) return undefined;
+  if (minX <= -180 && maxX >= 180 && minY <= -90 && maxY >= 90) return undefined;
+  return [minX, minY, maxX, maxY];
+}
+
+function readLayerExtent(layer: Record<string, unknown>): readonly [number, number, number, number] | undefined {
+  const extent = layer.extent;
+  if (extent && typeof extent === "object" && !Array.isArray(extent)) {
+    const box = extent as Record<string, unknown>;
+    return validWgs84Bbox(box.minX ?? box.xmin, box.minY ?? box.ymin, box.maxX ?? box.xmax, box.maxY ?? box.ymax);
+  }
+  if (Array.isArray(layer.bbox) && layer.bbox.length === 4) {
+    return validWgs84Bbox(layer.bbox[0], layer.bbox[1], layer.bbox[2], layer.bbox[3]);
+  }
+  return undefined;
+}
+
 /** Reads real server discovery APIs; missing capabilities remain visible errors. */
 export class StudioClient {
   private readonly mcp: McpClient;
@@ -179,11 +214,13 @@ export class StudioClient {
             throw new StudioClientError("Invalid layer catalog identity.");
           }
           const id = `${encodeURIComponent(layer.serviceId)}/${layerIndex}`;
+          const bbox = readLayerExtent(layer);
           const dataset: CatalogDataset = {
             id,
             title: layer.name,
             protocol: "geoservices-feature-service",
             geometryType: layer.geometryType,
+            ...(bbox ? { bbox } : {}),
             locator: {
               url: `${this.dataBaseUrl}/rest/services/${layer.serviceName.split("/").map(encodeURIComponent).join("/")}/FeatureServer`,
               layerId: layerIndex,

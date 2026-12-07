@@ -63,7 +63,12 @@ export class StudioEditorRoot {
     });
     this.editor = this.#createEditor();
     this.manualElements = this.#createManualElements();
-    this.designInspector = new DesignInspectorHost({ host, ...this.#editingParts(), children: this.children });
+    this.designInspector = new DesignInspectorHost({
+      host,
+      ...this.#editingParts(),
+      editor: this.editor,
+      children: this.children,
+    });
     this.styleEditor = new StyleEditorHost({
       host,
       ...this.#editingParts(),

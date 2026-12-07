@@ -409,9 +409,9 @@ export class StudioLifecycleClient {
       throw new StudioLifecycleSessionExpiredError(url);
     }
     if (!response.ok) {
-      const createDraftRejected =
-        allowApproval && method === "POST" && path === "/package-drafts" && [400, 403, 422].includes(response.status);
-      throw await this.#buildError(response, { createDraftRejected });
+      const isCreateDraft = allowApproval && method === "POST" && path === "/package-drafts";
+      const createDraftRejected = isCreateDraft && [400, 403, 422].includes(response.status);
+      throw await this.#buildError(response, { createDraftRejected, isCreateDraft });
     }
     if (response.status === 204) return undefined as T;
     const text = await response.text();
@@ -432,7 +432,7 @@ export class StudioLifecycleClient {
 
   async #buildError(
     response: Response,
-    provenance: { createDraftRejected?: boolean } = {},
+    provenance: { createDraftRejected?: boolean; isCreateDraft?: boolean } = {},
   ): Promise<StudioLifecycleError> {
     let parsed: unknown;
     try {
@@ -443,9 +443,19 @@ export class StudioLifecycleClient {
     const problem = isProblemDetails(parsed) ? parsed : undefined;
     const message = problem?.detail ?? problem?.title ?? `Studio lifecycle API responded ${response.status}.`;
     if (response.status === 409) {
-      return new StudioLifecycleConflictError(message, { status: response.status, problem });
+      const keyConflictRejected =
+        Boolean(provenance.isCreateDraft) && /studio package key conflicts/i.test(problem?.detail ?? "");
+      return new StudioLifecycleConflictError(message, {
+        status: response.status,
+        problem,
+        createDraftRejected: provenance.createDraftRejected || keyConflictRejected,
+      });
     }
     const code = response.status === 404 ? "not-found" : response.status === 400 ? "validation" : "internal";
-    return new StudioLifecycleError(code, message, { status: response.status, problem, ...provenance });
+    return new StudioLifecycleError(code, message, {
+      status: response.status,
+      problem,
+      createDraftRejected: provenance.createDraftRejected,
+    });
   }
 }

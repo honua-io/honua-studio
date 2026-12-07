@@ -73,17 +73,21 @@ function findPublishedSource(catalog: readonly CatalogDataset[], layer: Publishe
   return matches[0]!;
 }
 
-/** Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z and Ctrl/Cmd+Y outside text entry. */
-export function historyShortcutAction(event: KeyboardEvent): HistoryAction | undefined {
-  if (!(event.ctrlKey || event.metaKey) || event.altKey) return undefined;
-  const editsText = event
+/** Returns true when a keyboard event targets a text-entry control. */
+export function isEditableEventTarget(event: KeyboardEvent): boolean {
+  return event
     .composedPath()
     .some(
       (target) =>
         target instanceof HTMLElement &&
         (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)),
     );
-  if (editsText) return undefined;
+}
+
+/** Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z and Ctrl/Cmd+Y outside text entry. */
+export function historyShortcutAction(event: KeyboardEvent): HistoryAction | undefined {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return undefined;
+  if (isEditableEventTarget(event)) return undefined;
   const key = event.key.toLowerCase();
   if (key === "z") return event.shiftKey ? "redo" : "undo";
   return key === "y" ? "redo" : undefined;
@@ -174,10 +178,11 @@ export class CompositionEditor {
     }
     const source = findPublishedSource(catalog, layer);
     this.options.catalog.apply(catalog);
-    return this.dispatch(
-      [{ name: "addLayer", layer: { id: source.id, sourceId: source.id, title: layer.layerName ?? source.title } }],
-      options,
-    );
+    const commands: CompositionCommand[] = [
+      { name: "addLayer", layer: { id: source.id, sourceId: source.id, title: layer.layerName ?? source.title } },
+    ];
+    if (source.bbox) commands.push({ name: "setView", view: { bbox: source.bbox } });
+    return this.dispatch(commands, options);
   }
 
   async applyHistory(action: HistoryAction): Promise<boolean> {

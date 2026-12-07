@@ -259,6 +259,15 @@ export class StyleEditorHost {
         this.options.chrome.paintHistory();
         this.#announceDirtyChange({ dirty });
       },
+      onSaved: () => {
+        this.options.host.dispatchEvent(
+          new CustomEvent("honua-studio-style-saved", {
+            bubbles: true,
+            composed: true,
+            detail: { scope: "map-local" },
+          }),
+        );
+      },
       onSave: (style) => this.#save(session, style),
       onDiscard: () => this.#reloadDraft(session),
       onClose: async () => {
