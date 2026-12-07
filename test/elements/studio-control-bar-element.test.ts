@@ -438,16 +438,18 @@ describe("<honua-studio-control-bar>", () => {
       toInput.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
       await flush();
 
-      expect(runtime.clausesFor("period")).toEqual([
-        { field: "observed_at", operator: ">=", value: "2024-01-05" },
-        { field: "observed_at", operator: "<", value: "2024-01-06" },
-      ]);
+      expect(runtime.clauseFor("period")).toEqual({
+        field: "observed_at",
+        operator: "between",
+        value: { min: "2024-01-05", max: "2024-01-06", maxExclusive: true },
+      });
       expect(runtime.appearance.filters.parcels).toEqual([
         "all",
         [">=", ["get", "observed_at"], "2024-01-05"],
         ["<", ["get", "observed_at"], "2024-01-06"],
       ]);
-      const filtered = filterWidgetRows(rows, runtime.appearance.sourceFilters?.["src-parcels"] ?? [], "src-parcels");
+      const clause = runtime.clauseFor("period");
+      const filtered = filterWidgetRows(rows, clause ? [clause] : [], "src-parcels");
       expect(filtered.ok && filtered.rows.map((row) => row.featureId)).toEqual([2, 3, 4, 5]);
       expect(details.at(-1)?.value).toEqual(["2024-01-05", "2024-01-05"]);
 
@@ -455,29 +457,73 @@ describe("<honua-studio-control-bar>", () => {
       expect(query<HTMLInputElement>(element, "[data-testid='studio-control-date-from']")?.value).toBe("2024-01-05");
       expect(query<HTMLInputElement>(element, "[data-testid='studio-control-date-to']")?.value).toBe("2024-01-05");
 
-      // Rollover across leap day and year end stays exact on publish and read-back.
+      // Rollover across leap day stays exact on publish and read-back.
       const leapFrom = query<HTMLInputElement>(element, "[data-testid='studio-control-date-from']")!;
       const leapTo = query<HTMLInputElement>(element, "[data-testid='studio-control-date-to']")!;
       leapFrom.value = "";
       leapTo.value = "2024-02-29";
       leapTo.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
       await flush();
-      expect(runtime.clausesFor("period")).toEqual([{ field: "observed_at", operator: "<", value: "2024-03-01" }]);
+      expect(runtime.clauseFor("period")).toEqual({ field: "observed_at", operator: "<", value: "2024-03-01" });
       expect(runtime.appearance.filters.parcels).toEqual(["<", ["get", "observed_at"], "2024-03-01"]);
       element.refreshCamera();
       expect(query<HTMLInputElement>(element, "[data-testid='studio-control-date-from']")?.value).toBe("");
       expect(query<HTMLInputElement>(element, "[data-testid='studio-control-date-to']")?.value).toBe("2024-02-29");
 
-      // Clearing via the exploration bar removes both range bounds cleanly.
+      // Clearing via the exploration bar removes the date filter cleanly.
       const resetFrom = query<HTMLInputElement>(element, "[data-testid='studio-control-date-from']")!;
       resetFrom.value = "2024-02-01";
       resetFrom.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
       await flush();
       query<HTMLButtonElement>(element, "[data-testid='studio-exploration-clear']")?.click();
       await flush();
-      expect(runtime.clausesFor("period")).toEqual([]);
+      expect(runtime.clauseFor("period")).toBeUndefined();
       expect(runtime.appearance.filters.parcels).toBeUndefined();
       expect(runtime.appearance.sourceFilters?.["src-parcels"]).toBeUndefined();
+      runtime.dispose();
+    });
+
+    it("drives a cross-layer authored binding with both date bounds when From and To change", async () => {
+      const controller = controllerWithParcels();
+      controller.apply({ name: "addLayer", layer: { id: "permits", sourceId: "src-permits" } });
+      controller.apply({
+        name: "addControl",
+        control: { id: "period", kind: "filterDateRange", sourceId: "src-parcels", config: { field: "observed_at" } },
+      });
+      controller.apply({
+        name: "bindInteraction",
+        interaction: {
+          id: "period-drives-permits",
+          on: { ref: "control:period", event: "change" },
+          do: { ref: "layer:permits", verb: "setFilter", args: { clause: "$event.clause" } },
+        },
+      });
+      const runtime = new StudioInteractionRuntime({ controller });
+      const element = mount(controller, { runtime });
+
+      const fromInput = query<HTMLInputElement>(element, "[data-testid='studio-control-date-from']")!;
+      const toInput = query<HTMLInputElement>(element, "[data-testid='studio-control-date-to']")!;
+      fromInput.value = "2024-01-05";
+      fromInput.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+      toInput.value = "2024-01-05";
+      toInput.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+      await flush();
+
+      expect(runtime.appearance.filters.permits).toEqual([
+        "all",
+        [">=", ["get", "observed_at"], "2024-01-05"],
+        ["<", ["get", "observed_at"], "2024-01-06"],
+      ]);
+
+      toInput.value = "2024-01-08";
+      toInput.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+      await flush();
+
+      expect(runtime.appearance.filters.permits).toEqual([
+        "all",
+        [">=", ["get", "observed_at"], "2024-01-05"],
+        ["<", ["get", "observed_at"], "2024-01-09"],
+      ]);
       runtime.dispose();
     });
 

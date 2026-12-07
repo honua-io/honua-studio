@@ -30,6 +30,36 @@ function get(field: string): readonly unknown[] {
   return field === "$id" || field === "id" ? ["id"] : ["get", field];
 }
 
+/** Explicit range bounds for `between`, allowing callers to mark the upper bound exclusive without operand-shape sniffing. */
+export interface RangeFilterBound {
+  readonly min: number | string;
+  readonly max: number | string;
+  readonly maxExclusive: boolean;
+}
+
+/** Reads either a closed `[low, high]` tuple or an explicit `{ min, max, maxExclusive }` range object. */
+export function readRangeFilterBound(value: unknown): RangeFilterBound | undefined {
+  if (Array.isArray(value)) {
+    const endpoints = value.length === 2 ? validRangeEndpoints(value[0], value[1]) : undefined;
+    return endpoints ? { ...endpoints, maxExclusive: false } : undefined;
+  }
+  if (typeof value !== "object" || value === null) return undefined;
+  const candidate = value as Record<string, unknown>;
+  if (typeof candidate.maxExclusive !== "boolean") return undefined;
+  const endpoints = validRangeEndpoints(candidate.min, candidate.max);
+  return endpoints ? { ...endpoints, maxExclusive: candidate.maxExclusive } : undefined;
+}
+
+function validRangeEndpoints(
+  min: unknown,
+  max: unknown,
+): { readonly min: number | string; readonly max: number | string } | undefined {
+  const numeric = typeof min === "number" && Number.isFinite(min) && typeof max === "number" && Number.isFinite(max);
+  const textual = typeof min === "string" && typeof max === "string";
+  if (!numeric && !textual) return undefined;
+  return { min: min as number | string, max: max as number | string };
+}
+
 function isComparable(value: unknown): value is string | number | boolean {
   return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
 }
@@ -60,16 +90,9 @@ export function clauseToMaplibreFilter(clause: FilterClause | undefined): Maplib
       return clause.operator === "in" ? inExpression : ["!", inExpression];
     }
     case "between": {
-      const bounds = Array.isArray(clause.value) ? clause.value : undefined;
-      const [low, high] = bounds ?? [];
-      if (bounds?.length !== 2) return undefined;
-      const numeric =
-        typeof low === "number" && Number.isFinite(low) && typeof high === "number" && Number.isFinite(high);
-      // Date-range controls emit ISO date strings. Keep those values as strings;
-      // numeric epochs and mixed representations must never be coerced together.
-      const textual = typeof low === "string" && typeof high === "string";
-      if (!numeric && !textual) return undefined;
-      return ["all", [">=", property, low], ["<=", property, high]];
+      const bounds = readRangeFilterBound(clause.value);
+      if (!bounds) return undefined;
+      return ["all", [">=", property, bounds.min], [bounds.maxExclusive ? "<" : "<=", property, bounds.max]];
     }
     case "like": {
       // MapLibre has no LIKE. A `%term%` pattern is a substring test, which

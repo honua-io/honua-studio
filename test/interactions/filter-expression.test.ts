@@ -104,6 +104,20 @@ it("keeps ISO date bounds textual, admits finite negative numbers and rejects mi
     ["get", "code"],
     "2024-01-05",
   ]);
+  expect(
+    clauseToMaplibreFilter({
+      field: "day",
+      operator: "between",
+      value: { min: "2024-01-05", max: "2024-01-06", maxExclusive: true },
+    }),
+  ).toEqual(["all", [">=", ["get", "day"], "2024-01-05"], ["<", ["get", "day"], "2024-01-06"]]);
+  expect(
+    clauseToMaplibreFilter({
+      field: "score",
+      operator: "between",
+      value: { min: 10, max: 20, maxExclusive: true },
+    }),
+  ).toEqual(["all", [">=", ["get", "score"], 10], ["<", ["get", "score"], 20]]);
   expect(clauseToMaplibreFilter({ field: "day", operator: "between", value: ["2026-01-01", "2026-01-03"] })).toEqual([
     "all",
     [">=", ["get", "day"], "2026-01-01"],
@@ -122,6 +136,8 @@ it("keeps ISO date bounds textual, admits finite negative numbers and rejects mi
     [Number.NaN, 2],
     [1],
     [1, 2, 3],
+    { min: "2024-01-05", max: "2024-01-06" },
+    { min: 1, max: "2024-01-06", maxExclusive: true },
   ])
     expect(clauseToMaplibreFilter({ field: "day", operator: "between", value })).toBeUndefined();
 });

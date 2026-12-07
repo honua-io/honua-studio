@@ -67,6 +67,7 @@ import {
 // Concrete modules, never `../interactions/index.js` — the
 // lazy-chunk rule (see `./studio-canvas-element.ts`'s import block for the
 // double-module-evaluation hazard a barrel round-trip creates under Blazor).
+import { readRangeFilterBound } from "../interactions/filter-expression.js";
 import type { StudioInteractionRuntime, TemporaryFilterSummary } from "../interactions/studio-interactions.js";
 import type { WidgetDataLoader } from "../widgets/widget-data.js";
 import { HonuaStudioElementBase } from "./base-element.js";
@@ -617,10 +618,10 @@ export class HonuaStudioControlBarElement extends HonuaStudioElementBase {
   ): { html: string; status?: string } {
     const runtime = this.#interactions;
     if (!runtime) return { html: "", status: noRuntime("Date filter") };
-    const clauses = runtime.clausesFor(control.id);
+    const clause = runtime.clauseFor(control.id);
     // Keep a half-open gesture visible through the shared-runtime rerender.
     // Otherwise entering From clears it before the user can enter To.
-    const bounds = clauses.length > 0 ? readDateRangeBounds(clauses) : { from: config.from ?? "", to: config.to ?? "" };
+    const bounds = clause ? readDateRangeBounds(clause) : { from: config.from ?? "", to: config.to ?? "" };
     return {
       html: `
         <div class="control-field control-field--range">
@@ -866,9 +867,7 @@ export class HonuaStudioControlBarElement extends HonuaStudioElementBase {
         const root = this.shadowRoot;
         const from = root?.querySelector<HTMLInputElement>(`#from-${cssId(controlId)}`)?.value ?? "";
         const to = root?.querySelector<HTMLInputElement>(`#to-${cssId(controlId)}`)?.value ?? "";
-        const clauses = dateRangeClauses(field, from, to);
-        const published = clauses.length === 0 ? undefined : clauses.length === 1 ? clauses[0] : clauses;
-        runtime.publishControlChange(controlId, published);
+        runtime.publishControlChange(controlId, dateRangeClause(field, from, to));
         this.#announce(control, from && to ? [from, to] : from || to || undefined);
         return;
       }
@@ -1031,6 +1030,7 @@ function actionElement(event: Event, actions: readonly string[]): HTMLElement | 
   return undefined;
 }
 
+const ISO_DAY_LENGTH = 10;
 const ISO_DAY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 function shiftIsoDay(isoDay: string, deltaDays: number): string | undefined {
@@ -1043,7 +1043,7 @@ function shiftIsoDay(isoDay: string, deltaDays: number): string | undefined {
   if (base.getUTCFullYear() !== year || base.getUTCMonth() !== month - 1 || base.getUTCDate() !== day) {
     return undefined;
   }
-  const shifted = new Date(Date.UTC(year, month - 1, day + deltaDays)).toISOString().slice(0, 10);
+  const shifted = new Date(Date.UTC(year, month - 1, day + deltaDays)).toISOString().slice(0, ISO_DAY_LENGTH);
   return ISO_DAY_PATTERN.test(shifted) ? shifted : undefined;
 }
 
@@ -1053,41 +1053,47 @@ function upperBoundDateClause(field: string, isoDay: string): FilterClause {
   return nextDay ? { field, operator: "<", value: nextDay } : { field, operator: "<=", value: isoDay };
 }
 
-function dateRangeClauses(field: string, from: string, to: string): readonly FilterClause[] {
-  const clauses: FilterClause[] = [];
-  if (from) clauses.push({ field, operator: ">=", value: from });
-  if (to) clauses.push(upperBoundDateClause(field, to));
-  return clauses;
+function dateRangeClause(field: string, from: string, to: string): FilterClause | undefined {
+  if (!from && !to) return undefined;
+  if (from && !to) return { field, operator: ">=", value: from };
+  if (!from && to) return upperBoundDateClause(field, to);
+  const nextDay = shiftIsoDay(to, 1);
+  return {
+    field,
+    operator: "between",
+    value: nextDay ? { min: from, max: nextDay, maxExclusive: true } : [from, to],
+  };
 }
 
-function readDateRangeBounds(clauses: readonly FilterClause[]): { from: string; to: string } {
-  let from = "";
-  let to = "";
-  for (const clause of clauses) {
-    from = readLowerIsoDay(clause) ?? from;
-    to = readUpperIsoDay(clause) ?? to;
-  }
-  return { from, to };
+function readDateRangeBounds(clause: FilterClause): { from: string; to: string } {
+  return {
+    from: readLowerIsoDay(clause) ?? "",
+    to: readUpperIsoDay(clause) ?? "",
+  };
 }
 
 function readLowerIsoDay(clause: FilterClause): string | undefined {
   if (clause.operator === ">=" && typeof clause.value === "string") return clause.value;
-  if (clause.operator === "between" && Array.isArray(clause.value) && typeof clause.value[0] === "string") {
-    return clause.value[0];
-  }
-  return undefined;
+  if (clause.operator !== "between") return undefined;
+  const bounds = readRangeFilterBound(clause.value);
+  return typeof bounds?.min === "string" ? bounds.min : undefined;
 }
 
 function readUpperIsoDay(clause: FilterClause | undefined): string | undefined {
   if (!clause) return undefined;
-  if (clause.operator === "<" && typeof clause.value === "string") {
-    return shiftIsoDay(clause.value, -1) ?? clause.value;
-  }
+  if (clause.operator === "<" && typeof clause.value === "string") return previousIsoDayOrRaw(clause.value);
   if (clause.operator === "<=" && typeof clause.value === "string") return clause.value;
-  if (clause.operator === "between" && Array.isArray(clause.value) && typeof clause.value[1] === "string") {
-    return clause.value[1];
-  }
-  return undefined;
+  return clause.operator === "between" ? readBetweenUpperIsoDay(clause.value) : undefined;
+}
+
+function readBetweenUpperIsoDay(value: unknown): string | undefined {
+  const bounds = readRangeFilterBound(value);
+  if (typeof bounds?.max !== "string") return undefined;
+  return bounds.maxExclusive ? previousIsoDayOrRaw(bounds.max) : bounds.max;
+}
+
+function previousIsoDayOrRaw(isoDay: string): string {
+  return shiftIsoDay(isoDay, -1) ?? isoDay;
 }
 
 /** Kept local, exactly as the canvas and the deck do — this file must not depend on another element's internals. */

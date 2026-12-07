@@ -308,11 +308,12 @@ it("a complete date-range gesture uses emitted ISO dates for exact map, chart an
   await expect.poll(() => el.interactions!.clauseFor("period")?.operator).toBe(">=");
   gesture("to", "2026-01-03");
   await expect
-    .poll(() => el.interactions!.clausesFor("period"))
-    .toEqual([
-      { field: "day", operator: ">=", value: "2026-01-01" },
-      { field: "day", operator: "<", value: "2026-01-04" },
-    ]);
+    .poll(() => el.interactions!.clauseFor("period"))
+    .toEqual({
+      field: "day",
+      operator: "between",
+      value: { min: "2026-01-01", max: "2026-01-04", maxExclusive: true },
+    });
   await expect
     .poll(
       () =>

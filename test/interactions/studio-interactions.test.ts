@@ -187,53 +187,71 @@ describe("interactions/StudioInteractionRuntime", () => {
     runtime.dispose();
   });
 
-  it("tracks multi-clause controls through appearance, summary, shrinking and clear", async () => {
+  it("preserves both date bounds across authored cross-layer bindings and updates when only To changes", async () => {
     const controller = controllerWithParcels();
     controller.apply({
       name: "addControl",
-      control: { id: "period", kind: "filterDateRange", sourceId: "src-parcels", config: { field: "day" } },
+      control: { id: "period", kind: "filterDateRange", sourceId: "src-districts", config: { field: "day" } },
     });
-    const runtime = new StudioInteractionRuntime({ controller });
+    controller.apply({
+      name: "bindInteraction",
+      interaction: {
+        id: "period-drives-parcels",
+        on: { ref: "control:period", event: "change" },
+        do: { ref: "layer:parcels", verb: "setFilter", args: { clause: "$event.clause" } },
+      },
+    });
+    const dispatches: string[] = [];
+    const runtime = new StudioInteractionRuntime({
+      controller,
+      onDispatch: (record) => dispatches.push(record.interactionId),
+    });
 
-    runtime.publishControlChange("period", [
-      { field: "day", operator: ">=", value: "2024-01-05" },
-      { field: "day", operator: "<", value: "2024-01-06" },
-    ]);
+    runtime.publishControlChange("period", {
+      field: "day",
+      operator: "between",
+      value: { min: "2024-01-05", max: "2024-01-06", maxExclusive: true },
+    });
     await flush();
 
-    expect(runtime.clausesFor("period")).toEqual([
-      { field: "day", operator: ">=", value: "2024-01-05" },
-      { field: "day", operator: "<", value: "2024-01-06" },
-    ]);
-    expect(runtime.appearance.filters.parcels).toEqual([
-      "all",
-      [">=", ["get", "day"], "2024-01-05"],
-      ["<", ["get", "day"], "2024-01-06"],
-    ]);
-    expect(runtime.appearance.sourceFilters?.["src-parcels"]).toEqual([
-      { field: "day", operator: ">=", value: "2024-01-05" },
-      { field: "day", operator: "<", value: "2024-01-06" },
-    ]);
+    const expectedInitial = ["all", [">=", ["get", "day"], "2024-01-05"], ["<", ["get", "day"], "2024-01-06"]];
+    expect(runtime.appearance.filters.districts).toEqual(expectedInitial);
+    expect(runtime.appearance.filters.parcels).toEqual(expectedInitial);
     expect(runtime.temporaryFilterSummary()).toEqual([
       {
         controlId: "period",
         title: "Date range",
-        sourceIds: ["src-parcels"],
-        layerIds: ["parcels"],
-        label: "day is at least 2024-01-05; day is below 2024-01-06",
+        sourceIds: ["src-districts"],
+        layerIds: ["districts"],
+        label: "day is at least 2024-01-05 and below 2024-01-06",
       },
     ]);
 
-    runtime.publishControlChange("period", { field: "day", operator: "<", value: "2024-01-10" });
+    // Re-publishing the same half-open range does not cause a redundant dispatch.
+    runtime.publishControlChange("period", {
+      field: "day",
+      operator: "between",
+      value: { min: "2024-01-05", max: "2024-01-06", maxExclusive: true },
+    });
     await flush();
-    expect(runtime.clausesFor("period")).toEqual([{ field: "day", operator: "<", value: "2024-01-10" }]);
-    expect(runtime.appearance.filters.parcels).toEqual(["<", ["get", "day"], "2024-01-10"]);
+    expect(dispatches).toEqual(["period-drives-parcels"]);
+
+    // Updating only To updates both the own layer and the bound target layer.
+    runtime.publishControlChange("period", {
+      field: "day",
+      operator: "between",
+      value: { min: "2024-01-05", max: "2024-01-11", maxExclusive: true },
+    });
+    await flush();
+    const expectedUpdated = ["all", [">=", ["get", "day"], "2024-01-05"], ["<", ["get", "day"], "2024-01-11"]];
+    expect(runtime.appearance.filters.districts).toEqual(expectedUpdated);
+    expect(runtime.appearance.filters.parcels).toEqual(expectedUpdated);
+    expect(dispatches).toEqual(["period-drives-parcels", "period-drives-parcels"]);
 
     runtime.clearTemporaryFilter("period");
     await flush();
-    expect(runtime.clausesFor("period")).toEqual([]);
+    expect(runtime.appearance.filters.districts).toBeUndefined();
     expect(runtime.appearance.filters.parcels).toBeUndefined();
-    expect(runtime.appearance.sourceFilters?.["src-parcels"]).toBeUndefined();
     runtime.dispose();
   });
 });
