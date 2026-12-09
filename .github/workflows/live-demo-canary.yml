@@ -40,6 +40,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Build pinned transcript SDK candidate
+        run: bash scripts/install-transcript-sdk-candidate.sh
+
       - name: Install Playwright Chromium
         run: npm run test:browser:install
 
