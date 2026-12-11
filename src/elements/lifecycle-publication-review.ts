@@ -57,7 +57,17 @@ export function renderCurrentPublicationHtml(publication: StudioContentItemPubli
   `;
 }
 
-export function renderAudienceReviewHtml(review: AudienceReview | undefined, continueAnyway: boolean): string {
+/** The Layer access notice while the person has not chosen to publish anyway. */
+export function renderAudienceReviewHtml(review: AudienceReview | undefined): string {
+  return renderAudienceNotice(review, "");
+}
+
+/** The Layer access notice after the person chose to publish anyway. */
+export function renderAudienceReviewContinuingHtml(review: AudienceReview | undefined): string {
+  return renderAudienceNotice(review, "checked");
+}
+
+function renderAudienceNotice(review: AudienceReview | undefined, continueAttribute: "" | "checked"): string {
   if (!review) return "";
   if (review.status === "checking") {
     return `<p class="hn-muted" data-testid="lifecycle-audience-checking">Checking which Layers a signed-out visitor can read…</p>`;
@@ -84,7 +94,7 @@ export function renderAudienceReviewHtml(review: AudienceReview | undefined, con
       <p>Make those Layers public in Console, or remove them from the Map, then publish.</p>
       <div class="lifecycle-actions">
         <button type="button" class="hn-btn hn-btn--sm" data-testid="lifecycle-audience-fix">Fix Layers first</button>
-        <label><input type="checkbox" data-testid="lifecycle-audience-continue" ${continueAnyway ? "checked" : ""} /> Publish anyway</label>
+        <label><input type="checkbox" data-testid="lifecycle-audience-continue" ${continueAttribute} /> Publish anyway</label>
       </div>
     </div>
   `;
@@ -94,9 +104,21 @@ function needsDecision(review: AudienceReview & { readonly status: "checked" }):
   return review.unreadable.length > 0 || review.unchecked.length > 0;
 }
 
-/** A public publication may proceed once every Layer was checked and found readable, or the person chose to continue. */
-export function audienceAllowsPublish(review: AudienceReview | undefined, continueAnyway: boolean): boolean {
+/** A public publication may proceed once every Layer was checked and found readable. */
+export function audienceAllowsPublish(review: AudienceReview | undefined): boolean {
   if (!review) return true;
-  if (review.status === "checking") return false;
-  return !needsDecision(review) || continueAnyway;
+  return review.status === "checked" && !needsDecision(review);
+}
+
+/** After the person chose to publish anyway, only a check still in progress holds the publication. */
+export function audienceAllowsPublishAnyway(review: AudienceReview | undefined): boolean {
+  return review?.status !== "checking";
+}
+
+/** Copies the published Map's absolute link; resolves to the message to show, or is undefined without a clipboard. */
+export function copyPublishedLink(href: string): Promise<string> | undefined {
+  return navigator.clipboard?.writeText(new URL(href, location.href).href).then(
+    () => "Link copied.",
+    () => "The link could not be copied; copy it from the page.",
+  );
 }

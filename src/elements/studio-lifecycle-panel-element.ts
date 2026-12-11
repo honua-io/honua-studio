@@ -47,9 +47,8 @@ import {
   type StudioPublicationIntent,
   type StudioVersionComparison,
 } from "../lifecycle/lifecycle-types.js";
-import { runtimeMcpBaseUrl } from "../runtime-config.js";
 import { HonuaStudioElementBase } from "./base-element.js";
-import { ANONYMOUS_AUDIENCE, checkAnonymousMapAccess, loadSourceCatalog } from "./lifecycle-audience-access.js";
+import { PublicationAudienceReview } from "./lifecycle-audience-review.js";
 import {
   type PendingConfirm,
   confirmDialogCopy,
@@ -57,18 +56,22 @@ import {
   renderDeleteSectionHtml,
 } from "./lifecycle-confirm-view.js";
 import {
+  renderComparisonSectionHtml,
+  renderDraftSectionHtml,
+  renderPendingPublicationBannerHtml,
+  renderVersionsSectionHtml,
+} from "./lifecycle-panel-sections.js";
+import {
   PUBLICATION_VISIBILITIES,
   type PublicationChoice,
   intentFromChoice,
   suggestedPublicationChoice,
 } from "./lifecycle-publication-choice.js";
 import {
-  type AudienceReview,
   type PublishedMapLink,
-  audienceAllowsPublish,
+  copyPublishedLink,
   currentPublication,
   publishedMapLink,
-  renderAudienceReviewHtml,
   renderCurrentPublicationHtml,
   renderPublishedLinkHtml,
 } from "./lifecycle-publication-review.js";
@@ -78,10 +81,6 @@ import type { AuthSession, HonuaStudioItemDeletedDetail, HonuaStudioLifecycleAct
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function shortHash(hash: string): string {
-  return hash.length > 12 ? `${hash.slice(0, 12)}…` : hash;
 }
 
 export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
@@ -111,13 +110,15 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
   /** Set only while a publish confirm is open for a saved version without its own publication intent. */
   #publicationChoice: PublicationChoice | undefined;
   #currentPublication: StudioContentItemPublicationBadge | undefined;
-  #audienceReview: AudienceReview | undefined;
-  #audienceReviewToken = 0;
-  #continueDespiteUnreadableLayers = false;
+  readonly #audience = new PublicationAudienceReview({
+    sourceCatalog: () => this.#sourceCatalog,
+    auth: () => this.#auth,
+    reviewed: () => this.#showAudienceReview(),
+    decisionChanged: () => this.#refreshConfirmSubmit(),
+    fixLayers: () => this.#cancelConfirm(),
+  });
   #publishedLink: PublishedMapLink | undefined;
   #sourceCatalog: readonly CatalogDataset[] | undefined;
-  /** The catalog loaded for the signed-in person when the host supplies none; dropped when the person or item changes. */
-  #loadedCatalog: readonly CatalogDataset[] | undefined;
   #routeEdited = false;
 
   /**
@@ -223,7 +224,7 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
   }
 
   #forgetPublicationState(): void {
-    this.#loadedCatalog = undefined;
+    this.#audience.forgetLoadedCatalog();
     this.#publishedLink = undefined;
   }
 
@@ -391,39 +392,15 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
     }
   }
 
-  async #catalogForAudienceCheck(): Promise<readonly CatalogDataset[]> {
-    if (this.#sourceCatalog) return this.#sourceCatalog;
-    const auth = this.#auth;
-    const catalog = this.#loadedCatalog ?? (await loadSourceCatalog(auth));
-    if (auth === this.#auth) this.#loadedCatalog = catalog;
-    return catalog;
-  }
-
   /** Re-checks Layer access whenever a pending publication's audience becomes, or stops being, signed-out visitors. */
   #reviewAudience(): void {
     const pending = this.#pendingConfirm;
-    const visibility =
-      pending?.kind === "publish" ? (pending.intent?.visibility ?? this.#publicationChoice?.visibility) : undefined;
-    const token = ++this.#audienceReviewToken;
-    this.#continueDespiteUnreadableLayers = false;
-    if (pending?.kind !== "publish" || visibility !== ANONYMOUS_AUDIENCE) {
-      this.#audienceReview = undefined;
+    if (pending?.kind !== "publish") {
+      this.#audience.clear();
       return;
     }
-    this.#audienceReview = { status: "checking" };
     const body = this.#versions.find((version) => version.versionId === pending.versionId)?.envelope.body;
-    void (async () => {
-      const review: AudienceReview = {
-        status: "checked",
-        ...(await checkAnonymousMapAccess(body, {
-          loadCatalog: () => this.#catalogForAudienceCheck(),
-          baseUrl: runtimeMcpBaseUrl(),
-        })),
-      };
-      if (token !== this.#audienceReviewToken) return;
-      this.#audienceReview = review;
-      this.#showAudienceReview();
-    })();
+    this.#audience.start(pending.intent?.visibility ?? this.#publicationChoice?.visibility, body);
   }
 
   /** Redraws only the Layer access notice, so the route and key the person is typing keep their focus. */
@@ -431,8 +408,8 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
     const root = this.shadowRoot;
     const container = root?.querySelector<HTMLElement>('[data-testid="lifecycle-audience-review"]');
     if (!root || !container) return;
-    container.innerHTML = renderAudienceReviewHtml(this.#audienceReview, this.#continueDespiteUnreadableLayers);
-    this.#bindAudienceListeners(root, this.connectedSignal);
+    container.innerHTML = this.#audience.html();
+    this.#audience.bindListeners(root, this.connectedSignal);
     this.#refreshConfirmSubmit();
   }
 
@@ -486,8 +463,7 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
         pending &&
           (pending.kind === "rollback" ||
             pending.kind === "delete" ||
-            (this.#publishIntent(pending) &&
-              audienceAllowsPublish(this.#audienceReview, this.#continueDespiteUnreadableLayers))),
+            (this.#publishIntent(pending) && this.#audience.allowsPublish())),
       )
     );
   }
@@ -629,7 +605,7 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
         ${this.#renderDraftSection()}
         ${this.#renderPendingPublicationBanner()}
         ${this.#renderVersionsSection()}
-        ${this.#renderComparisonSection()}
+        ${renderComparisonSectionHtml(this.#comparison)}
         ${this.#renderConfirmDialog()}
         ${this.#renderDeleteSection()}
       </section>
@@ -639,36 +615,7 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
 
   #renderDraftSection(): string {
     if (this.#draftLoading) return `<p class="hn-muted" data-testid="lifecycle-draft-loading">Loading draft…</p>`;
-    if (!this.#draft) {
-      return `<p class="lifecycle-empty" data-testid="lifecycle-no-draft">No draft open. Start over from a version below, or open a draft from the content browser.</p>`;
-    }
-    const draft = this.#draft;
-    const validation = draft.validation ?? { status: "not-validated", diagnostics: [] };
-    return `
-      <div class="lifecycle-section" data-testid="lifecycle-draft-status">
-        <h3>Draft: ${escapeHtml(draft.packageKey)}</h3>
-        <p class="lifecycle-row-meta">
-          <span class="hn-badge" data-testid="lifecycle-panel-generation">generation ${draft.generation}</span>
-          <span class="hn-badge hn-badge--status" data-testid="lifecycle-panel-validation-status">${escapeHtml(validation.status)}</span>
-        </p>
-        ${
-          validation.diagnostics && validation.diagnostics.length > 0
-            ? `<ul class="lifecycle-table" data-testid="lifecycle-validation-diagnostics">${validation.diagnostics
-                .map(
-                  (diagnostic) =>
-                    `<li class="lifecycle-row"><span>${escapeHtml(diagnostic.severity)}: ${escapeHtml(diagnostic.message)}</span></li>`,
-                )
-                .join("")}</ul>`
-            : ""
-        }
-        <div class="lifecycle-actions">
-          <button type="button" class="hn-btn hn-btn--sm" data-testid="lifecycle-panel-edit-style">Edit map style</button>
-          <button type="button" class="hn-btn hn-btn--sm" data-testid="lifecycle-panel-validate">Validate</button>
-          <button type="button" class="hn-btn hn-btn--sm" data-testid="lifecycle-panel-save-version">Save as version</button>
-        </div>
-        <slot name="style-editor"></slot>
-      </div>
-    `;
+    return renderDraftSectionHtml(this.#draft);
   }
 
   public showActionError(message: string): void {
@@ -678,91 +625,14 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
 
   #renderPendingPublicationBanner(): string {
     const intent = this.#draft?.envelope.publicationIntent;
-    if (!intent) return "";
-    const latestVersion = this.#versions[this.#versions.length - 1];
-    return `
-      <div class="lifecycle-banner" data-testid="lifecycle-pending-publication-banner">
-        <span class="lifecycle-banner-title">Publication proposed — human confirmation required</span>
-        <ul class="lifecycle-diff-grid" data-testid="lifecycle-pending-intent">
-          ${intent.route ? `<li>route: ${escapeHtml(intent.route)}</li>` : ""}
-          ${intent.visibility ? `<li>visibility: ${escapeHtml(intent.visibility)}</li>` : ""}
-          ${intent.embed !== undefined ? `<li>embed: ${intent.embed}</li>` : ""}
-          ${(intent as { note?: string }).note ? `<li>note: ${escapeHtml(String((intent as { note?: string }).note))}</li>` : ""}
-        </ul>
-        <p class="hn-muted">
-          This intent was proposed by the assistant. Nothing has been published — review and, if you agree, save a
-          version (if needed) and confirm publish below.
-        </p>
-        ${
-          latestVersion
-            ? `<button type="button" class="hn-btn hn-btn--sm" data-testid="lifecycle-review-publish" data-version-id="${escapeHtml(latestVersion.versionId)}">Review &amp; publish latest version</button>`
-            : `<p class="hn-muted" data-testid="lifecycle-review-publish-blocked">Save this draft as a version before it can be published.</p>`
-        }
-      </div>
-    `;
+    return intent ? renderPendingPublicationBannerHtml(intent, this.#versions[this.#versions.length - 1]) : "";
   }
 
   #renderVersionsSection(): string {
     if (this.#versionsLoading) {
       return `<p class="hn-muted" data-testid="lifecycle-versions-loading">Loading versions…</p>`;
     }
-    if (this.#versions.length === 0) {
-      return `<p class="lifecycle-empty" data-testid="lifecycle-versions-empty">No immutable versions yet.</p>`;
-    }
-    const rows = this.#versions
-      .map(
-        (version) => `
-          <li class="lifecycle-row" data-testid="lifecycle-version-row" data-version-id="${escapeHtml(version.versionId)}">
-            <div class="lifecycle-row-main">
-              <span class="lifecycle-row-title">v${version.versionNumber} · ${escapeHtml(shortHash(version.contentHash))}</span>
-              <span class="lifecycle-row-meta hn-muted">
-                <span class="hn-badge hn-badge--status">${escapeHtml(version.validation.status)}</span>
-                <span>${escapeHtml(version.createdAt)}</span>
-              </span>
-            </div>
-            <div class="lifecycle-actions">
-              <label><input type="radio" name="compare-left" data-testid="lifecycle-compare-left" value="${escapeHtml(version.versionId)}" ${this.#compareLeftId === version.versionId ? "checked" : ""}/> left</label>
-              <label><input type="radio" name="compare-right" data-testid="lifecycle-compare-right" value="${escapeHtml(version.versionId)}" ${this.#compareRightId === version.versionId ? "checked" : ""}/> right</label>
-              <button type="button" class="hn-btn hn-btn--sm" data-testid="lifecycle-version-reopen" data-version-id="${escapeHtml(version.versionId)}">Start over from version ${version.versionNumber}</button>
-              <button type="button" class="hn-btn hn-btn--sm" data-testid="lifecycle-version-publish" data-version-id="${escapeHtml(version.versionId)}">Publish…</button>
-              <button type="button" class="hn-btn hn-btn--sm" data-testid="lifecycle-version-rollback" data-version-id="${escapeHtml(version.versionId)}">Roll back…</button>
-            </div>
-          </li>
-        `,
-      )
-      .join("");
-    return `
-      <div class="lifecycle-section" data-testid="lifecycle-versions-section">
-        <h3>Versions</h3>
-        <ul class="lifecycle-table" data-testid="lifecycle-versions-list">${rows}</ul>
-        <button type="button" class="hn-btn hn-btn--sm" data-testid="lifecycle-compare-button" ${
-          this.#compareLeftId && this.#compareRightId && this.#compareLeftId !== this.#compareRightId ? "" : "disabled"
-        }>Compare selected</button>
-      </div>
-    `;
-  }
-
-  #renderComparisonSection(): string {
-    if (!this.#comparison) return "";
-    const c = this.#comparison;
-    const field = (name: string, equal: boolean): string =>
-      `<li class="lifecycle-diff-item" data-equal="${equal}">${name}: ${equal ? "same" : "different"}</li>`;
-    return `
-      <div class="lifecycle-section" data-testid="lifecycle-comparison">
-        <h3>Comparison</h3>
-        <ul class="lifecycle-diff-grid">
-          ${field("content hash", c.contentEqual)}
-          ${field("dependencies", c.dependenciesEqual)}
-          ${field("validation", c.validationEqual)}
-          ${field("provenance", c.provenanceEqual)}
-        </ul>
-        ${
-          c.changes.length > 0
-            ? `<p data-testid="lifecycle-comparison-changes">Changed: ${c.changes.map(escapeHtml).join(", ")}</p>`
-            : `<p data-testid="lifecycle-comparison-changes">No differences.</p>`
-        }
-      </div>
-    `;
+    return renderVersionsSectionHtml(this.#versions, { leftId: this.#compareLeftId, rightId: this.#compareRightId });
   }
 
   #renderDeleteSection(): string {
@@ -780,7 +650,7 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
       <div class="lifecycle-confirm" data-testid="lifecycle-confirm-dialog" role="alertdialog" aria-label="${escapeHtml(title)}">
         <p><strong>${escapeHtml(title)}</strong></p>
         ${pending.kind === "publish" && !pending.intent ? this.#renderPublicationChoice() : ""}
-        <div data-testid="lifecycle-audience-review">${renderAudienceReviewHtml(this.#audienceReview, this.#continueDespiteUnreadableLayers)}</div>
+        <div data-testid="lifecycle-audience-review">${this.#audience.html()}</div>
         <p class="hn-muted">
           ${escapeHtml(warning)} Type the content key
           <strong data-testid="lifecycle-confirm-expected-key">${escapeHtml(expectedKey)}</strong> to confirm.
@@ -898,29 +768,50 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
     root
       .querySelector('[data-testid="lifecycle-delete-item"]')
       ?.addEventListener("click", () => this.#openDeleteConfirm(), { signal });
+    root
+      .querySelector('[data-testid="lifecycle-published-copy"]')
+      ?.addEventListener("click", () => this.#copyPublishedLink(), { signal });
 
     this.#bindConfirmListeners(root, signal);
+  }
+
+  #copyPublishedLink(): void {
+    const href = this.#publishedLink?.href;
+    if (!href) return;
+    void copyPublishedLink(href)?.then((message) => {
+      this.#actionMessage = message;
+      this.render();
+    });
   }
 
   /** THE HUMAN GATE: the only listeners that can reach `#submitConfirm`. */
   #bindConfirmListeners(root: ShadowRoot, signal: AbortSignal | undefined): void {
     const confirmInput = root.querySelector<HTMLInputElement>('[data-testid="lifecycle-confirm-input"]');
-    const confirmSubmit = root.querySelector<HTMLButtonElement>('[data-testid="lifecycle-confirm-submit"]');
-    const refreshConfirmSubmit = () => this.#refreshConfirmSubmit();
     confirmInput?.addEventListener(
       "input",
       () => {
         this.#confirmText = confirmInput.value;
-        refreshConfirmSubmit();
+        this.#refreshConfirmSubmit();
       },
       { signal },
     );
+    this.#bindPublicationChoiceListeners(root, signal);
+    this.#audience.bindListeners(root, signal);
+    root
+      .querySelector('[data-testid="lifecycle-confirm-submit"]')
+      ?.addEventListener("click", () => void this.#submitConfirm(), { signal });
+    root
+      .querySelector('[data-testid="lifecycle-confirm-cancel"]')
+      ?.addEventListener("click", () => this.#cancelConfirm(), { signal });
+  }
+
+  #bindPublicationChoiceListeners(root: ShadowRoot, signal: AbortSignal | undefined): void {
     const routeInput = root.querySelector<HTMLInputElement>('[data-testid="lifecycle-publication-route"]');
     const visibilitySelect = root.querySelector<HTMLSelectElement>('[data-testid="lifecycle-publication-visibility"]');
     const updateChoice = () => {
       if (!routeInput || !visibilitySelect) return;
       this.#publicationChoice = { route: routeInput.value, visibility: visibilitySelect.value };
-      refreshConfirmSubmit();
+      this.#refreshConfirmSubmit();
     };
     routeInput?.addEventListener(
       "input",
@@ -936,48 +827,9 @@ export class HonuaStudioLifecyclePanelElement extends HonuaStudioElementBase {
         updateChoice();
         this.#reviewAudience();
         this.#showAudienceReview();
-        refreshConfirmSubmit();
-      },
-      { signal },
-    );
-    this.#bindAudienceListeners(root, signal);
-    root.querySelector('[data-testid="lifecycle-published-copy"]')?.addEventListener(
-      "click",
-      () => {
-        const href = this.#publishedLink?.href;
-        if (!href) return;
-        void navigator.clipboard
-          ?.writeText(new URL(href, location.href).href)
-          .then(
-            () => {
-              this.#actionMessage = "Link copied.";
-            },
-            () => {
-              this.#actionMessage = "The link could not be copied; copy it from the page.";
-            },
-          )
-          .finally(() => this.render());
-      },
-      { signal },
-    );
-    confirmSubmit?.addEventListener("click", () => void this.#submitConfirm(), { signal });
-    root
-      .querySelector('[data-testid="lifecycle-confirm-cancel"]')
-      ?.addEventListener("click", () => this.#cancelConfirm(), { signal });
-  }
-
-  #bindAudienceListeners(root: ShadowRoot, signal: AbortSignal | undefined): void {
-    const continueAnyway = root.querySelector<HTMLInputElement>('[data-testid="lifecycle-audience-continue"]');
-    continueAnyway?.addEventListener(
-      "change",
-      () => {
-        this.#continueDespiteUnreadableLayers = continueAnyway.checked;
         this.#refreshConfirmSubmit();
       },
       { signal },
     );
-    root
-      .querySelector('[data-testid="lifecycle-audience-fix"]')
-      ?.addEventListener("click", () => this.#cancelConfirm(), { signal });
   }
 }
