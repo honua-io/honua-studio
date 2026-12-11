@@ -342,6 +342,7 @@ describe("<honua-studio-lifecycle-panel> (honua-studio#9)", () => {
       client.versions = [fakeVersion({ envelope: draftWithoutIntent.envelope })];
       client.draft = draft;
       const { el } = mount(client);
+      el.sourceCatalog = [];
       el.draftId = "draft-1";
       await flush();
       el.shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="lifecycle-version-publish"]')!.click();

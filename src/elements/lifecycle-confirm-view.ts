@@ -4,6 +4,10 @@ import type {
   StudioRollbackPointer,
 } from "../lifecycle/lifecycle-types.js";
 
+export function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+}
+
 export type PendingConfirm =
   | { readonly kind: "publish"; readonly versionId: string; readonly intent: StudioPublicationIntent | undefined }
   | { readonly kind: "rollback"; readonly targetVersionId: string; readonly pointer: StudioRollbackPointer }
@@ -37,7 +41,7 @@ export function confirmDialogCopy(pending: PendingConfirm, expectedKey: string):
   };
 }
 
-export function renderDeleteSectionHtml(family: StudioPackageFamily, escapeHtml: (value: string) => string): string {
+export function renderDeleteSectionHtml(family: StudioPackageFamily): string {
   const escaped = escapeHtml(family);
   return `
       <div class="lifecycle-section" data-testid="lifecycle-danger-section">
