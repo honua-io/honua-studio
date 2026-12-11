@@ -294,6 +294,8 @@ export interface StudioPublicationRequest {
   readonly warningAcknowledgement?: string;
   readonly requestedBy?: string;
   readonly createdAt: string;
+  /** The published Map's server route, present once the request is accepted. */
+  readonly publicationUrl?: string;
 }
 
 export interface StudioRollbackRequestInput {
