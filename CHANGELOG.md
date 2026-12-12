@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.6.0](https://github.com/honua-io/honua-studio/compare/v0.5.9...v0.6.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* **chat:** accept ML-DSA-65 transcript provenance ([#357](https://github.com/honua-io/honua-studio/issues/357))
+
+### Features
+
+* **chat:** accept ML-DSA-65 transcript provenance ([#357](https://github.com/honua-io/honua-studio/issues/357)) ([28ece33](https://github.com/honua-io/honua-studio/commit/28ece33430f1fa4ae191f42a0d446b8139df3af0))
+
+
+### Bug Fixes
+
+* **chat:** move untrusted system prompt fields into bounded JSON block ([#348](https://github.com/honua-io/honua-studio/issues/348)) ([e4fd1a4](https://github.com/honua-io/honua-studio/commit/e4fd1a42b4eb152fc7b535828e83d11ac523869a))
+* **controls:** make date-range To and time-slider bounds inclusive of the end day ([#365](https://github.com/honua-io/honua-studio/issues/365)) ([91eef8d](https://github.com/honua-io/honua-studio/commit/91eef8d34f9c490ce44ad032c4174120527a4dbc))
+* **gp:** handle problem responses from file import ([#355](https://github.com/honua-io/honua-studio/issues/355)) ([caae31d](https://github.com/honua-io/honua-studio/commit/caae31d97bdb4402ab5de41e41d8ec9f99bf181d))
+* **gp:** send LoadMode on imports and offer Replace or Append on target_exists ([#367](https://github.com/honua-io/honua-studio/issues/367)) ([37aa0a0](https://github.com/honua-io/honua-studio/commit/37aa0a004a184cffebaadcf06a4fa914a565fefe))
+* **lifecycle:** attach existing draft from Saved content, show draft metadata, relabel reopen, and recover from 409 conflicts ([#369](https://github.com/honua-io/honua-studio/issues/369)) ([b8f3cd2](https://github.com/honua-io/honua-studio/commit/b8f3cd29deb90bb6c08d522288162e1d4456d0de))
+* **live:** discover and verify candidate datasets in live MCP compose journeys ([#342](https://github.com/honua-io/honua-studio/issues/342)) ([bcd3d15](https://github.com/honua-io/honua-studio/commit/bcd3d15afe14343e5452fe598dd0046eadfd7626))
+* **live:** qualify rc.2 candidate 704e2f4 OIDC lifecycle approval ([#344](https://github.com/honua-io/honua-studio/issues/344)) ([5f45325](https://github.com/honua-io/honua-studio/commit/5f45325e4f3477db2b02b66023bb77cabcdccfbf))
+* **security:** clear high CodeQL file-system race and ws advisory ([#351](https://github.com/honua-io/honua-studio/issues/351)) ([850227e](https://github.com/honua-io/honua-studio/commit/850227e42df7675d8afd60f258726464d7a83420))
+* **studio:** add human-confirmed delete-map action wired to DELETE /api/v1/studio/{kind}/{id} ([#371](https://github.com/honua-io/honua-studio/issues/371)) ([884b06e](https://github.com/honua-io/honua-studio/commit/884b06e4fed5e3287554618e49b5a3d643896817))
+* **studio:** add remove-layer controls, mark 409 key conflicts rejected, frame added layer extent, and preserve style save confirmation ([#371](https://github.com/honua-io/honua-studio/issues/371)) ([3cd8ffb](https://github.com/honua-io/honua-studio/commit/3cd8ffb74f0851abd5385a831d228eb4e0301bc9))
+* **studio:** guard agent-session draft receipts against pending approvals ([#349](https://github.com/honua-io/honua-studio/issues/349)) ([8f0f423](https://github.com/honua-io/honua-studio/commit/8f0f423cab1665384c1062afa16bf97d19b057fd))
+* **studio:** harden prompt framing, share-proposal reload, MCP 404 recovery, and stream/progress guards ([#345](https://github.com/honua-io/honua-studio/issues/345)) ([#346](https://github.com/honua-io/honua-studio/issues/346)) ([d5c2410](https://github.com/honua-io/honua-studio/commit/d5c2410f401345aca7f79653f41456c09538810a))
+* **studio:** warn before publishing a public Map over Layers the public cannot read; show the published link ([#375](https://github.com/honua-io/honua-studio/issues/375)) ([496d7f0](https://github.com/honua-io/honua-studio/commit/496d7f0a997bdcc05c9bfd9967d8d45cc59050ab))
+* **widgets:** typed filter values, ISO map dates and a true chart Other bar ([#364](https://github.com/honua-io/honua-studio/issues/364)) ([ef37a6c](https://github.com/honua-io/honua-studio/commit/ef37a6c427bd7810a2d5ad2897cdcc2e489f26f7))
+
 ## [0.5.9](https://github.com/honua-io/honua-studio/compare/v0.5.8...v0.5.9) (2026-11-24)
 
 
