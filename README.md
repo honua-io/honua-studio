@@ -1,3 +1,12 @@
+> [!WARNING]
+> **Deprecated & Archived (Superseded by Platform ADR-0081)**
+>
+> `honua-studio` is retired and archived. Custom spatial applications, maps, and dashboards are now authored directly with compile-gated **Honua SDK Skills** (`@honua/sdk` + `@honua/ui` for TypeScript/JavaScript, plus the .NET, Python, and Mobile SDK skill sets) rather than a closed-vocabulary visual/AI app builder.
+>
+> Native layer, service, canonical style, static/rendered map, and hosted content publication workflows remain active on **Honua Server** and **Honua Console** (`/api/v1/admin/layers`, `/api/v1/admin/services`, `/ogc/styles`, `/ogc/maps`, `/api/v1/console/content`, `/api/v1/console/publications`, and Honua Server's data, publishing, styling, and operations MCP tools).
+>
+> See Platform ADR-0081 in `honua-server` (`docs/internal/contributor/adr/0081-supersede-studio-skills-primary-agent-sdk.md`) for full architectural context.
+
 # Honua Studio editor runtime
 
 **The embedded Map and App editor for Honua Console.**
